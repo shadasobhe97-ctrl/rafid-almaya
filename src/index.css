@@ -36,18 +36,18 @@
     color: #1D2923;
   }
 
-  /* منع متصفح الآيفون (iOS Safari / In-App Browser) من عمل زووم تلقائي عند الكتابة في الحقول */
-  @media (max-width: 767px) {
-    input,
-    select,
-    textarea {
-      font-size: 16px !important;
-    }
-  }
-
   /* إخفاء أيقونة العين الافتراضية في متصفح Edge لمنع تكرارها */
   input[type='password']::-ms-reveal,
   input[type='password']::-ms-clear {
     display: none;
+  }
+}
+
+/* حل جذري خارج @layer لتغليب كل كلاسات Tailwind ومنع زووم الآيفون التلقائي عند الكتابة */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
