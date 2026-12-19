@@ -16,6 +16,13 @@
 
 @layer base {
   html,
+  body {
+    overflow-x: clip;
+    max-width: 100%;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  html,
   body,
   button,
   input,
@@ -27,6 +34,15 @@
   body {
     background-color: #F7F8F3;
     color: #1D2923;
+  }
+
+  /* منع متصفح الآيفون (iOS Safari / In-App Browser) من عمل زووم تلقائي عند الكتابة في الحقول */
+  @media (max-width: 767px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 
   /* إخفاء أيقونة العين الافتراضية في متصفح Edge لمنع تكرارها */
