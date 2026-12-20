@@ -29,9 +29,9 @@ export default function ApplySuccessPage() {
     navigate('/dashboard', { replace: true })
   }
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     setConfirmCancel(false)
-    deleteApplication(applicationId)
+    await deleteApplication(applicationId)
     navigate('/dashboard', { replace: true })
   }
 

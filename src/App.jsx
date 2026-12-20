@@ -2,13 +2,19 @@ import React, { useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { AppProvider, useApp } from './context/AppContext'
 import PublicLayout from './layouts/PublicLayout'
+import AdminLayout from './layouts/AdminLayout'
 import HomePage from './pages/public/HomePage'
 import SignupPage from './pages/public/SignupPage'
 import LoginPage from './pages/public/LoginPage'
 import ApplyPage from './pages/public/ApplyPage'
 import ApplySuccessPage from './pages/public/ApplySuccessPage'
 import GraduateDashboardPage from './pages/public/GraduateDashboardPage'
-import ComingSoonPage from './components/ui/ComingSoonPage'
+import AdminLoginPage from './pages/admin/AdminLoginPage'
+import AdminOverviewPage from './pages/admin/AdminOverviewPage'
+import AdminApplicationsPage from './pages/admin/AdminApplicationsPage'
+import AdminApplicationDetailsPage from './pages/admin/AdminApplicationDetailsPage'
+import AdminReportsPage from './pages/admin/AdminReportsPage'
+import AdminSettingsPage from './pages/admin/AdminSettingsPage'
 
 function ScrollToTop() {
   const { pathname, hash } = useLocation()
@@ -20,7 +26,6 @@ function ScrollToTop() {
   return null
 }
 
-// صفحات الزوار فقط (إذا كان الخريج مسجّل دخول، يُوجَّه مباشرة إلى ملفه الشخصي ولا يعود للخلف)
 function GuestOnlyRoute({ children, redirectIfNoApp = '/dashboard' }) {
   const { currentUser, currentUserApplication } = useApp()
   if (currentUser) {
@@ -30,7 +35,6 @@ function GuestOnlyRoute({ children, redirectIfNoApp = '/dashboard' }) {
   return children
 }
 
-// صفحات الخريج المسجّل فقط
 function GraduateOnlyRoute({ children }) {
   const { currentUser } = useApp()
   if (!currentUser) {
@@ -39,7 +43,29 @@ function GraduateOnlyRoute({ children }) {
   return children
 }
 
+function AdminOnlyRoute({ children }) {
+  const { isAdminLoggedIn } = useApp()
+  if (!isAdminLoggedIn) {
+    return <Navigate to="/admin/login" replace />
+  }
+  return children
+}
+
 function AppRoutes() {
+  const { authReady } = useApp()
+
+  if (!authReady) {
+    return (
+      <div
+        className="min-h-screen bg-[#F7F8F3] flex flex-col items-center justify-center gap-3 text-[#173D32]"
+        dir="rtl"
+      >
+        <div className="w-9 h-9 rounded-full border-3 border-[#E7EEE4] border-t-[#173D32] animate-spin" />
+        <span className="text-xs font-bold text-[#7C8980]">جاري التحميل...</span>
+      </div>
+    )
+  }
+
   return (
     <Routes>
       {/* القسم الأول: بوابة الخريجين */}
@@ -94,16 +120,22 @@ function AppRoutes() {
         />
       </Route>
 
-      {/* القسم الثاني: بوابة إدارة البلدية (ستُبنى بشكل منفصل تماماً في المراحل 5-7) */}
+      {/* القسم الثاني: بوابة إدارة بلدية الماية */}
+      <Route path="/admin/login" element={<AdminLoginPage />} />
       <Route
-        path="/admin/login"
+        path="/admin"
         element={
-          <div className="min-h-screen bg-[#F7F8F3] flex items-center justify-center" dir="rtl">
-            <ComingSoonPage title="دخول إدارة بلدية الماية" phase="المرحلة 5 (القسم الثاني)" />
-          </div>
+          <AdminOnlyRoute>
+            <AdminLayout />
+          </AdminOnlyRoute>
         }
-      />
-      <Route path="/admin/*" element={<Navigate to="/admin/login" replace />} />
+      >
+        <Route index element={<AdminOverviewPage />} />
+        <Route path="applications" element={<AdminApplicationsPage />} />
+        <Route path="applications/:id" element={<AdminApplicationDetailsPage />} />
+        <Route path="reports" element={<AdminReportsPage />} />
+        <Route path="settings" element={<AdminSettingsPage />} />
+      </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

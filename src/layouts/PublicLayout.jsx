@@ -56,10 +56,10 @@ export default function PublicLayout() {
     }
   }, [isHomePage, currentUser])
 
-  const confirmLogout = () => {
+  const confirmLogout = async () => {
     setLogoutModalOpen(false)
     setMenuOpen(false)
-    logoutGraduate()
+    await logoutGraduate()
     navigate('/', { replace: true })
   }
 

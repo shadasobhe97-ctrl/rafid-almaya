@@ -10,14 +10,14 @@ import {
   CheckCircle2,
   ChevronDown,
 } from 'lucide-react'
-import { FAQS, MUNICIPALITY_AREAS } from '../../data/mockData'
+import { FAQS } from '../../data/mockData'
 import { useApp } from '../../context/AppContext'
 import graduatesHeroImg from '../../assets/graduates-hero.png'
 import rafidLogo from '../../assets/rafid-logo.png'
 
 export default function HomePage() {
   const [openFaq, setOpenFaq] = useState(0)
-  const { currentUser, currentUserApplication } = useApp()
+  const { currentUser, currentUserApplication, areas } = useApp()
   const location = useLocation()
 
   useEffect(() => {
@@ -122,7 +122,7 @@ export default function HomePage() {
             <div className="hidden md:flex items-center gap-3 bg-white border border-[#E5EAE2] rounded-2xl px-4 py-3 shadow-sm absolute right-0 top-1/3 z-10 text-right">
               <span className="w-2.5 h-2.5 rounded-full bg-[#FFD60A] shrink-0" />
               <div>
-                <div className="text-sm font-extrabold text-[#173D32]">7 محلات</div>
+                <div className="text-sm font-extrabold text-[#173D32]">{areas.length} محلات</div>
                 <div className="text-xs text-[#7C8980]">نطاق بلدية الماية</div>
               </div>
             </div>
@@ -195,7 +195,7 @@ export default function HomePage() {
             <span>المناطق المشمولة:</span>
           </div>
           <div className="flex flex-wrap gap-2">
-            {MUNICIPALITY_AREAS.map((area) => (
+            {areas.map((area) => (
               <span
                 key={area}
                 className="px-3.5 py-1.5 rounded-full bg-[#F7F8F3] border border-[#E5EAE2] text-[#1D2923] text-xs sm:text-sm font-medium"

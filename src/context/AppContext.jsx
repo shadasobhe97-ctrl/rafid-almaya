@@ -1,251 +1,515 @@
-import React, { createContext, useContext, useState, useEffect } from 'react'
-import { INITIAL_APPLICANTS } from '../data/mockData'
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react'
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  updateProfile,
+} from '@firebase/auth'
+import {
+  collection,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  onSnapshot,
+  serverTimestamp,
+} from '@firebase/firestore'
+import { auth, db } from '../services/firebase'
+import { MUNICIPALITY_AREAS, UNIVERSITIES } from '../data/mockData'
 
 const AppContext = createContext(null)
 
-const STORAGE_KEYS = {
-  USERS: 'rafid_users_v2',
-  CURRENT_USER: 'rafid_current_user_v2',
-  APPLICATIONS: 'rafid_applications_v2',
-  ADMIN_AUTH: 'rafid_admin_auth_v2',
-  DRAFT_PREFIX: 'rafid_apply_draft_',
-}
+const PRIMARY_ADMIN_EMAIL = 'admin@almaya.gov.ly'
+const DRAFT_PREFIX = 'rafid_apply_draft_'
 
-// حسابات خريجين تجريبية جاهزة لتجربة تسجيل الدخول
-const INITIAL_USERS = [
-  {
-    id: 'usr-101',
-    fullName: 'أسامة عبد السلام الطرابلسي',
-    phone: '091-2345678',
-    email: 'osama.tr@example.com',
-    password: '123456',
-  },
-  {
-    id: 'usr-105',
-    fullName: 'عبد الرؤوف عمر عيسى',
-    phone: '092-4411998',
-    email: 'raouf.issa@example.com',
-    password: '123456',
-  },
-]
-
-function loadFromStorage(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw ? JSON.parse(raw) : fallback
-  } catch {
-    return fallback
+function mapAuthError(error) {
+  const code = error?.code || ''
+  switch (code) {
+    case 'auth/email-already-in-use':
+      return 'هذا البريد الإلكتروني مسجّل بالفعل.'
+    case 'auth/invalid-email':
+      return 'صيغة البريد الإلكتروني غير صحيحة.'
+    case 'auth/weak-password':
+      return 'كلمة المرور ضعيفة، استخدم 6 خانات على الأقل.'
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.'
+    case 'auth/too-many-requests':
+      return 'محاولات كثيرة متتالية، انتظر قليلاً ثم حاول مجدداً.'
+    case 'auth/network-request-failed':
+      return 'تعذّر الاتصال بالإنترنت، تحقق من الشبكة وحاول مجدداً.'
+    case 'auth/operation-not-allowed':
+      return 'لم يتم تفعيل تسجيل الدخول بالبريد الإلكتروني في لوحة Firebase بعد.'
+    default:
+      return 'حدث خطأ غير متوقع، حاول مرة أخرى.'
   }
 }
 
 export function AppProvider({ children }) {
-  const [users, setUsers] = useState(() => loadFromStorage(STORAGE_KEYS.USERS, INITIAL_USERS))
-  const [currentUser, setCurrentUser] = useState(() =>
-    loadFromStorage(STORAGE_KEYS.CURRENT_USER, null)
-  )
-  const [applications, setApplications] = useState(() =>
-    loadFromStorage(STORAGE_KEYS.APPLICATIONS, INITIAL_APPLICANTS)
-  )
-  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(() =>
-    loadFromStorage(STORAGE_KEYS.ADMIN_AUTH, false)
-  )
+  const [authReady, setAuthReady] = useState(false)
+  const [currentUser, setCurrentUser] = useState(null)
+  const [currentUserApplication, setCurrentUserApplication] = useState(null)
+  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false)
+  const [applications, setApplications] = useState([])
+  const [areas, setAreas] = useState(MUNICIPALITY_AREAS)
+  const [universities, setUniversities] = useState(UNIVERSITIES)
 
+  // 1) متابعة قوائم المحلات والجامعات بشكل فوري من Firestore
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users))
-  }, [users])
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUser))
-  }, [currentUser])
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.APPLICATIONS, JSON.stringify(applications))
-  }, [applications])
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.ADMIN_AUTH, JSON.stringify(isAdminLoggedIn))
-  }, [isAdminLoggedIn])
-
-  // إدارة مسودة التقديم (لحفظ الجلسة وإكمال الخريج من حيث توقف)
-  const getDraftKey = (userId) => `${STORAGE_KEYS.DRAFT_PREFIX}${userId}`
-
-  const loadApplicationDraft = (userId) => {
-    if (!userId) return null
-    return loadFromStorage(getDraftKey(userId), null)
-  }
-
-  const saveApplicationDraft = (userId, draftData) => {
-    if (!userId) return
-    try {
-      localStorage.setItem(getDraftKey(userId), JSON.stringify(draftData))
-    } catch {
-      // تجاهل أخطاء مساحة التخزين إن وجدت
-    }
-  }
-
-  const clearApplicationDraft = (userId) => {
-    if (!userId) return
-    try {
-      localStorage.removeItem(getDraftKey(userId))
-    } catch {
-      // تجاهل
-    }
-  }
-
-  // إنشاء حساب خريج جديد
-  const registerGraduate = ({ fullName, phone, email, password }) => {
-    const normalizedEmail = email.trim().toLowerCase()
-    const normalizedPhone = phone.trim()
-
-    const exists = users.some(
-      (u) => u.email.toLowerCase() === normalizedEmail || u.phone === normalizedPhone
-    )
-    if (exists) {
-      return {
-        ok: false,
-        error: 'يوجد حساب مسجل مسبقاً بهذا البريد الإلكتروني أو رقم الهاتف.',
+    const settingsRef = doc(db, 'settings', 'lists')
+    const unsub = onSnapshot(
+      settingsRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data()
+          if (Array.isArray(data.areas) && data.areas.length > 0) {
+            setAreas(data.areas)
+          }
+          if (Array.isArray(data.universities) && data.universities.length > 0) {
+            setUniversities(data.universities)
+          }
+        }
+      },
+      () => {
+        // الإبقاء على القوائم الافتراضية في حال عدم توفر الاتصال أو عدم إنشاء المستند بعد
       }
-    }
+    )
+    return () => unsub()
+  }, [])
 
-    const newUser = {
-      id: `usr-${Date.now()}`,
-      fullName: fullName.trim(),
-      phone: normalizedPhone,
-      email: normalizedEmail,
-      password,
-    }
+  // 2) متابعة حالة تسجيل الدخول الفعلية عبر Firebase Auth
+  useEffect(() => {
+    let unsubData = null
 
-    setUsers((prev) => [...prev, newUser])
-    setCurrentUser({
-      id: newUser.id,
-      fullName: newUser.fullName,
-      phone: newUser.phone,
-      email: newUser.email,
+    const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
+      if (unsubData) {
+        unsubData()
+        unsubData = null
+      }
+
+      if (!fbUser) {
+        setCurrentUser(null)
+        setCurrentUserApplication(null)
+        setIsAdminLoggedIn(false)
+        setApplications([])
+        setAuthReady(true)
+        return
+      }
+
+      try {
+        const emailLower = fbUser.email?.toLowerCase() || ''
+        let profile = null
+        try {
+          const userSnap = await getDoc(doc(db, 'users', fbUser.uid))
+          profile = userSnap.exists() ? userSnap.data() : null
+        } catch {
+          profile = null
+        }
+
+        const isAdmin = emailLower === PRIMARY_ADMIN_EMAIL || profile?.role === 'admin'
+
+        if (isAdmin) {
+          setIsAdminLoggedIn(true)
+          setCurrentUser(null)
+          setCurrentUserApplication(null)
+
+          // متابعة كل طلبات الخريجين لحظياً للإدارة
+          unsubData = onSnapshot(
+            collection(db, 'applications'),
+            (snapshot) => {
+              const list = snapshot.docs
+                .map((d) => ({
+                  ...d.data(),
+                  docId: d.id,
+                  id: d.data().id || d.id,
+                }))
+                .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+              setApplications(list)
+              setAuthReady(true)
+            },
+            () => {
+              setAuthReady(true)
+            }
+          )
+        } else {
+          setIsAdminLoggedIn(false)
+          setApplications([])
+          setCurrentUser((prev) => ({
+            id: fbUser.uid,
+            fullName:
+              profile?.fullName ||
+              (prev?.id === fbUser.uid ? prev.fullName : '') ||
+              fbUser.displayName ||
+              '',
+            phone: profile?.phone || (prev?.id === fbUser.uid ? prev.phone : '') || '',
+            email: profile?.email || fbUser.email || '',
+          }))
+
+          // متابعة طلب الخريج الوحيد لحظياً (تحديثات وردود الإدارة تظهر فوراً!)
+          unsubData = onSnapshot(
+            doc(db, 'applications', fbUser.uid),
+            (appSnap) => {
+              if (appSnap.exists()) {
+                const data = appSnap.data()
+                setCurrentUserApplication({
+                  ...data,
+                  docId: appSnap.id,
+                  id: data.id || appSnap.id,
+                })
+              } else {
+                setCurrentUserApplication(null)
+              }
+              setAuthReady(true)
+            },
+            () => {
+              setAuthReady(true)
+            }
+          )
+        }
+      } catch {
+        setAuthReady(true)
+      }
     })
 
-    return { ok: true, user: newUser }
+    return () => {
+      if (unsubData) unsubData()
+      unsubAuth()
+    }
+  }, [])
+
+  // مسودة التقديم المحلية (لحفظ التقدم لو أغلق الهاتف أثناء تعبئة الـ 3 خطوات)
+  const loadApplicationDraft = useCallback((userId) => {
+    if (!userId) return null
+    try {
+      const raw = localStorage.getItem(`${DRAFT_PREFIX}${userId}`)
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  }, [])
+
+  const saveApplicationDraft = useCallback((userId, draftData) => {
+    if (!userId) return
+    try {
+      localStorage.setItem(`${DRAFT_PREFIX}${userId}`, JSON.stringify(draftData))
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  const clearApplicationDraft = useCallback((userId) => {
+    if (!userId) return
+    try {
+      localStorage.removeItem(`${DRAFT_PREFIX}${userId}`)
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  // إنشاء حساب خريج حقيقي في Firebase Auth + Firestore
+  const registerGraduate = async ({ fullName, phone, email, password }) => {
+    try {
+      const cleanEmail = email.trim().toLowerCase()
+      const cleanName = fullName.trim().replace(/\s+/g, ' ')
+      const cleanPhone = phone.trim()
+
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password)
+      const uid = cred.user.uid
+
+      const sessionUser = { id: uid, fullName: cleanName, phone: cleanPhone, email: cleanEmail }
+      setCurrentUser(sessionUser)
+
+      await Promise.allSettled([
+        updateProfile(cred.user, { displayName: cleanName }),
+        setDoc(doc(db, 'users', uid), {
+          fullName: cleanName,
+          phone: cleanPhone,
+          email: cleanEmail,
+          role: 'graduate',
+          createdAt: serverTimestamp(),
+        }),
+      ])
+
+      return { ok: true, user: sessionUser }
+    } catch (err) {
+      return { ok: false, error: mapAuthError(err) }
+    }
   }
 
-  // تسجيل دخول خريج
-  const loginGraduate = ({ identifier, password }) => {
-    const cleanId = identifier.trim().toLowerCase()
-    const found = users.find(
-      (u) =>
-        (u.email.toLowerCase() === cleanId || u.phone === identifier.trim()) &&
-        u.password === password
-    )
+  // تسجيل دخول خريج حقيقي
+  const loginGraduate = async ({ email, password }) => {
+    try {
+      const cleanEmail = email.trim().toLowerCase()
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password)
 
-    if (!found) {
-      return {
-        ok: false,
-        error: 'بيانات الدخول غير صحيحة. تأكد من البريد الإلكتروني أو رقم الهاتف وكلمة المرور.',
+      // منع حساب الإدارة من الدخول عبر بوابة الخريجين
+      let isAdmin = cleanEmail === PRIMARY_ADMIN_EMAIL
+      if (!isAdmin) {
+        try {
+          const userSnap = await getDoc(doc(db, 'users', cred.user.uid))
+          isAdmin = userSnap.exists() && userSnap.data()?.role === 'admin'
+        } catch {
+          isAdmin = false
+        }
       }
-    }
 
-    const sessionUser = {
-      id: found.id,
-      fullName: found.fullName,
-      phone: found.phone,
-      email: found.email,
+      if (isAdmin) {
+        await signOut(auth)
+        return {
+          ok: false,
+          error: 'هذا الحساب خاص بالإدارة، يرجى الدخول من بوابة إدارة البلدية.',
+        }
+      }
+
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: mapAuthError(err) }
     }
-    setCurrentUser(sessionUser)
-    return { ok: true, user: sessionUser }
   }
 
-  const logoutGraduate = () => {
-    setCurrentUser(null)
+  // استعادة كلمة المرور الحقيقية عبر الإيميل
+  const resetGraduatePassword = async (email) => {
+    try {
+      await sendPasswordResetEmail(auth, email.trim().toLowerCase())
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: mapAuthError(err) }
+    }
   }
 
-  // جلب الطلب الوحيد الخاص بالمستخدم الحالي
-  const currentUserApplication = currentUser
-    ? applications.find(
-        (app) =>
-          app.userId === currentUser.id ||
-          app.email.toLowerCase() === currentUser.email.toLowerCase()
-      ) || null
-    : null
+  const logoutGraduate = async () => {
+    await signOut(auth)
+  }
 
-  // تقديم طلب تسجيل خريج (يمنع التكرار لنفس الشخص ويمسح المسودة تلقائياً)
-  const submitApplication = (formData) => {
+  // تقديم طلب خريج حقيقي في Firestore (معرّف المستند = uid لمنع التكرار نهائياً)
+  const submitApplication = async (formData) => {
     if (!currentUser) {
-      return { ok: false, error: 'يجب تسجيل الدخول أولاً قبل تقديم الطلب.' }
+      return { ok: false, error: 'يجب تسجيل الدخول أولاً.' }
     }
-
     if (currentUserApplication) {
-      return {
-        ok: false,
-        error: 'لديك طلب مسجل بالفعل في المنظومة. لا يمكن تقديم أكثر من طلب لنفس الخريج.',
+      return { ok: false, error: 'لديك طلب مسجّل بالفعل في المنظومة.' }
+    }
+
+    try {
+      const randomCode = Math.floor(1000 + Math.random() * 9000)
+      const refCode = `MY-2026-${randomCode}`
+      const nowMs = Date.now()
+      const today = new Date().toISOString().split('T')[0]
+
+      const payload = {
+        id: refCode,
+        userId: currentUser.id,
+        fullName: formData.fullName,
+        phone: formData.phone,
+        email: formData.email,
+        area: formData.area,
+        address: formData.address,
+        university: formData.university,
+        faculty: formData.faculty,
+        department: formData.department,
+        degree: formData.degree,
+        graduationYear: Number(formData.graduationYear),
+        gpa: formData.gpa || '',
+        files: {
+          cv: formData.files?.cv || { name: '', url: '' },
+          certificate: formData.files?.certificate || { name: '', url: '' },
+          additional: formData.files?.additional || { name: '', url: '' },
+        },
+        status: 'NEW',
+        submissionDate: today,
+        createdAtMs: nowMs,
+        adminNotes: '',
+        adminReplies: [],
       }
-    }
 
-    const randomCode = Math.floor(1000 + Math.random() * 9000)
-    const newApplication = {
-      id: `MY-2026-${randomCode}`,
-      userId: currentUser.id,
-      fullName: formData.fullName,
-      phone: formData.phone,
-      email: formData.email,
-      area: formData.area,
-      address: formData.address,
-      university: formData.university,
-      faculty: formData.faculty,
-      department: formData.department,
-      degree: formData.degree,
-      graduationYear: Number(formData.graduationYear),
-      gpa: formData.gpa || '',
-      files: {
-        cv: formData.files?.cv || '',
-        certificate: formData.files?.certificate || '',
-        additional: formData.files?.additional || '',
-      },
-      status: 'NEW',
-      submissionDate: new Date().toISOString().split('T')[0],
-      adminNotes: '',
+      await setDoc(doc(db, 'applications', currentUser.id), payload)
+      clearApplicationDraft(currentUser.id)
+      return { ok: true, application: { ...payload, docId: currentUser.id } }
+    } catch (err) {
+      return { ok: false, error: 'تعذّر إرسال الطلب، تحقق من الاتصال وحاول مجدداً.' }
     }
-
-    setApplications((prev) => [newApplication, ...prev])
-    clearApplicationDraft(currentUser.id)
-    return { ok: true, application: newApplication }
   }
 
   // تحديث بيانات طلب (من المتقدم أو من الإدارة)
-  const updateApplication = (id, updates) => {
-    setApplications((prev) =>
-      prev.map((app) => (app.id === id ? { ...app, ...updates } : app))
+  const updateApplication = async (docId, updates) => {
+    const targetDocId =
+      applications.find((a) => a.docId === docId || a.id === docId)?.docId ||
+      (currentUserApplication &&
+      (currentUserApplication.docId === docId || currentUserApplication.id === docId)
+        ? currentUserApplication.docId
+        : docId)
+
+    await updateDoc(doc(db, 'applications', targetDocId), {
+      ...updates,
+      updatedAtMs: Date.now(),
+    })
+  }
+
+  // إضافة رد جديد من الإدارة إلى سجل الردود في Firestore
+  const addAdminReply = async (docId, text) => {
+    const clean = text.trim()
+    if (!clean) return
+    const targetApp = applications.find((a) => a.docId === docId || a.id === docId)
+    const targetDocId = targetApp?.docId || docId
+
+    const now = new Date()
+    const newReply = {
+      id: `rep-${Date.now()}`,
+      text: clean,
+      date: now.toISOString().split('T')[0],
+      time: now.toTimeString().slice(0, 5),
+    }
+
+    const updatedReplies = [newReply, ...(targetApp?.adminReplies || [])]
+    await updateDoc(doc(db, 'applications', targetDocId), {
+      adminNotes: clean,
+      adminReplies: updatedReplies,
+      updatedAtMs: Date.now(),
+    })
+  }
+
+  // إلغاء وحذف الطلب بالكامل من Firestore
+  const deleteApplication = async (docId) => {
+    const targetDocId =
+      applications.find((a) => a.docId === docId || a.id === docId)?.docId ||
+      (currentUserApplication &&
+      (currentUserApplication.docId === docId || currentUserApplication.id === docId)
+        ? currentUserApplication.docId
+        : docId)
+
+    await deleteDoc(doc(db, 'applications', targetDocId))
+  }
+
+  // إدارة قوائم المحلات والجامعات في Firestore
+  const persistLists = async (nextAreas, nextUniversities) => {
+    await setDoc(
+      doc(db, 'settings', 'lists'),
+      {
+        areas: nextAreas,
+        universities: nextUniversities,
+        updatedAtMs: Date.now(),
+      },
+      { merge: true }
     )
   }
 
-  // إلغاء وحذف الطلب بالكامل (يُحذف من المتقدم ومن لوحة الإدارة)
-  const deleteApplication = (id) => {
-    setApplications((prev) => prev.filter((app) => app.id !== id))
+  const addArea = async (name) => {
+    const clean = name.trim()
+    if (!clean) return { ok: false, error: 'أدخل اسم المحلة' }
+    if (areas.includes(clean)) return { ok: false, error: 'هذه المحلة موجودة بالفعل' }
+    const next = [...areas, clean]
+    setAreas(next)
+    await persistLists(next, universities)
+    return { ok: true }
   }
 
-  // دخول وخروج إدارة البلدية
-  const loginAdmin = ({ username, password }) => {
-    if (username.trim() === 'admin' && password === 'admin123') {
-      setIsAdminLoggedIn(true)
-      return { ok: true }
+  const updateArea = async (oldName, newName) => {
+    const clean = newName.trim()
+    if (!clean) return { ok: false, error: 'أدخل اسم المحلة' }
+    if (clean !== oldName && areas.includes(clean)) {
+      return { ok: false, error: 'هذا الاسم موجود بالفعل' }
     }
-    return { ok: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' }
+    const next = areas.map((a) => (a === oldName ? clean : a))
+    setAreas(next)
+    await persistLists(next, universities)
+    return { ok: true }
   }
 
-  const logoutAdmin = () => {
-    setIsAdminLoggedIn(false)
+  const deleteArea = async (name) => {
+    const next = areas.filter((a) => a !== name)
+    setAreas(next)
+    await persistLists(next, universities)
+  }
+
+  const addUniversity = async (name) => {
+    const clean = name.trim()
+    if (!clean) return { ok: false, error: 'أدخل اسم الجامعة' }
+    if (universities.includes(clean)) return { ok: false, error: 'هذه الجامعة موجودة بالفعل' }
+    const hasOther = universities.includes('أخرى')
+    const withoutOther = universities.filter((u) => u !== 'أخرى')
+    const next = hasOther ? [...withoutOther, clean, 'أخرى'] : [...universities, clean]
+    setUniversities(next)
+    await persistLists(areas, next)
+    return { ok: true }
+  }
+
+  const updateUniversity = async (oldName, newName) => {
+    const clean = newName.trim()
+    if (!clean) return { ok: false, error: 'أدخل اسم الجامعة' }
+    if (clean !== oldName && universities.includes(clean)) {
+      return { ok: false, error: 'هذا الاسم موجود بالفعل' }
+    }
+    const next = universities.map((u) => (u === oldName ? clean : u))
+    setUniversities(next)
+    await persistLists(areas, next)
+    return { ok: true }
+  }
+
+  const deleteUniversity = async (name) => {
+    if (name === 'أخرى') return
+    const next = universities.filter((u) => u !== name)
+    setUniversities(next)
+    await persistLists(areas, next)
+  }
+
+  // تسجيل دخول إدارة البلدية الحقيقي عبر Firebase Auth
+  const loginAdmin = async ({ email, password }) => {
+    try {
+      const cleanEmail = email.trim().toLowerCase()
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password)
+      let isAdmin = cleanEmail === PRIMARY_ADMIN_EMAIL
+      if (!isAdmin) {
+        try {
+          const userSnap = await getDoc(doc(db, 'users', cred.user.uid))
+          isAdmin = userSnap.exists() && userSnap.data()?.role === 'admin'
+        } catch {
+          isAdmin = false
+        }
+      }
+
+      if (!isAdmin) {
+        await signOut(auth)
+        return { ok: false, error: 'هذا الحساب لا يملك صلاحية دخول الإدارة.' }
+      }
+
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: mapAuthError(err) }
+    }
+  }
+
+  const logoutAdmin = async () => {
+    await signOut(auth)
   }
 
   return (
     <AppContext.Provider
       value={{
+        authReady,
         currentUser,
         currentUserApplication,
         applications,
+        areas,
+        universities,
         isAdminLoggedIn,
         registerGraduate,
         loginGraduate,
+        resetGraduatePassword,
         logoutGraduate,
         submitApplication,
         updateApplication,
+        addAdminReply,
         deleteApplication,
+        addArea,
+        updateArea,
+        deleteArea,
+        addUniversity,
+        updateUniversity,
+        deleteUniversity,
         loadApplicationDraft,
         saveApplicationDraft,
         clearApplicationDraft,

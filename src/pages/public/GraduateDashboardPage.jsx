@@ -18,9 +18,12 @@ import {
   Phone,
   Mail,
   MapPin,
+  ExternalLink,
+  Loader2,
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
-import { MUNICIPALITY_AREAS, UNIVERSITIES, DEGREE_LEVELS } from '../../data/mockData'
+import { DEGREE_LEVELS } from '../../data/mockData'
+import { uploadDocumentFile, getFileMeta } from '../../services/cloudinary'
 import StatusBadge from '../../components/ui/StatusBadge'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 
@@ -30,6 +33,8 @@ export default function GraduateDashboardPage() {
   const {
     currentUser,
     currentUserApplication,
+    areas,
+    universities,
     updateApplication,
     deleteApplication,
     loadApplicationDraft,
@@ -42,6 +47,7 @@ export default function GraduateDashboardPage() {
   const [isEditing, setIsEditing] = useState(false)
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false)
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false)
+  const [uploadingField, setUploadingField] = useState(null)
   const [savedNotice, setSavedNotice] = useState('')
   const [editError, setEditError] = useState('')
   const [draftState, setDraftState] = useState(() =>
@@ -52,9 +58,9 @@ export default function GraduateDashboardPage() {
 
   const [editForm, setEditForm] = useState({
     phone: '',
-    area: MUNICIPALITY_AREAS[0],
+    area: areas[0] || '',
     address: '',
-    university: UNIVERSITIES[0],
+    university: universities[0] || '',
     otherUniversity: '',
     faculty: '',
     department: '',
@@ -74,10 +80,10 @@ export default function GraduateDashboardPage() {
 
   useEffect(() => {
     if (app) {
-      const isKnownUni = UNIVERSITIES.includes(app.university)
+      const isKnownUni = universities.includes(app.university)
       setEditForm({
         phone: app.phone || '',
-        area: app.area || MUNICIPALITY_AREAS[0],
+        area: app.area || areas[0] || '',
         address: app.address || '',
         university: isKnownUni ? app.university : 'أخرى',
         otherUniversity: isKnownUni ? '' : app.university || '',
@@ -86,21 +92,21 @@ export default function GraduateDashboardPage() {
         degree: app.degree || 'بكالوريوس',
         graduationYear: app.graduationYear || 2025,
         gpa: app.gpa || '',
-        cv: app.files?.cv || '',
-        certificate: app.files?.certificate || '',
-        additional: app.files?.additional || '',
+        cv: app.files?.cv || null,
+        certificate: app.files?.certificate || null,
+        additional: app.files?.additional || null,
       })
     }
-  }, [app])
+  }, [app, areas, universities])
 
   // الحالة 1: حساب مسجّل دخول ولم يكمل إرسال طلبه بعد (رسالة واضحة: إكمال التسجيل أو إلغاء والعودة للترحيب)
   if (!app) {
     const hasDraft = Boolean(draftState?.step)
     const draftStep = draftState?.step || 1
 
-    const handleCancelAndReturnHome = () => {
+    const handleCancelAndReturnHome = async () => {
       clearApplicationDraft(currentUser.id)
-      logoutGraduate()
+      await logoutGraduate()
       navigate('/', { replace: true })
     }
 
@@ -169,7 +175,7 @@ export default function GraduateDashboardPage() {
       setEditError('أدخل اسم الجامعة')
       return
     }
-    if (!editForm.certificate) {
+    if (!getFileMeta(editForm.certificate).name) {
       setEditError('يرجى إرفاق شهادة التخرج')
       return
     }
@@ -178,14 +184,14 @@ export default function GraduateDashboardPage() {
   }
 
   // تنفيذ حفظ التعديلات بعد التأكيد
-  const handleConfirmSaveEdit = () => {
+  const handleConfirmSaveEdit = async () => {
     setConfirmSaveOpen(false)
 
     const finalUniversity =
       editForm.university === 'أخرى' ? editForm.otherUniversity.trim() : editForm.university
     const nextStatus = app.status === 'NEEDS_COMPLETION' ? 'UNDER_REVIEW' : app.status
 
-    updateApplication(app.id, {
+    await updateApplication(app.docId || app.id, {
       phone: editForm.phone.trim(),
       area: editForm.area,
       address: editForm.address.trim(),
@@ -196,9 +202,9 @@ export default function GraduateDashboardPage() {
       graduationYear: Number(editForm.graduationYear),
       gpa: editForm.gpa.trim(),
       files: {
-        cv: editForm.cv,
-        certificate: editForm.certificate,
-        additional: editForm.additional,
+        cv: getFileMeta(editForm.cv),
+        certificate: getFileMeta(editForm.certificate),
+        additional: getFileMeta(editForm.additional),
       },
       status: nextStatus,
     })
@@ -212,15 +218,24 @@ export default function GraduateDashboardPage() {
     setTimeout(() => setSavedNotice(''), 4000)
   }
 
-  const handleConfirmCancelApp = () => {
+  const handleConfirmCancelApp = async () => {
     setConfirmCancelOpen(false)
-    deleteApplication(app.id)
+    await deleteApplication(app.docId || app.id)
   }
 
-  const handleFileChange = (field, e) => {
+  const handleFileChange = async (field, e) => {
     const file = e.target.files?.[0]
-    if (file) {
-      setEditForm((prev) => ({ ...prev, [field]: file.name }))
+    e.target.value = ''
+    if (!file) return
+    setUploadingField(field)
+    setEditError('')
+    try {
+      const uploaded = await uploadDocumentFile(file)
+      setEditForm((prev) => ({ ...prev, [field]: uploaded }))
+    } catch (err) {
+      setEditError(err.message || 'تعذّر رفع الملف')
+    } finally {
+      setUploadingField(null)
     }
   }
 
@@ -354,41 +369,71 @@ export default function GraduateDashboardPage() {
         </div>
       </div>
 
-      {/* 2. ملاحظات إدارة البلدية (تظهر فقط إن وجدت) */}
-      {(app.adminNotes || app.status === 'NEEDS_COMPLETION') && (
+      {/* 2. ردود وملاحظات إدارة البلدية (تظهر كل الردود المرسلة من الأحدث للأقدم) */}
+      {((app.adminReplies && app.adminReplies.length > 0) ||
+        app.adminNotes ||
+        app.status === 'NEEDS_COMPLETION') && (
         <div
-          className={`rounded-3xl p-5 border flex items-start gap-3 ${
+          className={`rounded-3xl p-5 border space-y-3 ${
             app.status === 'NEEDS_COMPLETION'
               ? 'bg-rose-50/75 border-rose-200'
               : 'bg-[#E7EEE4]/70 border-[#E5EAE2]'
           }`}
         >
-          <div
-            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
-              app.status === 'NEEDS_COMPLETION'
-                ? 'bg-rose-100 text-rose-700'
-                : 'bg-white text-[#173D32]'
-            }`}
-          >
-            <MessageSquare className="w-4 h-4" />
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                  app.status === 'NEEDS_COMPLETION'
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-white text-[#173D32]'
+                }`}
+              >
+                <MessageSquare className="w-4 h-4" />
+              </div>
+              <h2
+                className={`text-sm font-extrabold ${
+                  app.status === 'NEEDS_COMPLETION' ? 'text-rose-900' : 'text-[#173D32]'
+                }`}
+              >
+                {app.status === 'NEEDS_COMPLETION'
+                  ? 'مطلوب تعديل / استكمال من الإدارة'
+                  : 'ردود إدارة البلدية'}
+              </h2>
+            </div>
+
+            {app.adminReplies && app.adminReplies.length > 1 && (
+              <span className="px-2.5 py-0.5 rounded-full bg-white text-[#173D32] text-xs font-extrabold">
+                {app.adminReplies.length} ردود
+              </span>
+            )}
           </div>
-          <div className="space-y-1">
-            <h2
-              className={`text-sm font-extrabold ${
-                app.status === 'NEEDS_COMPLETION' ? 'text-rose-900' : 'text-[#173D32]'
-              }`}
-            >
-              {app.status === 'NEEDS_COMPLETION'
-                ? 'مطلوب تعديل / استكمال من إدارة البلدية'
-                : 'ملاحظة إدارة البلدية'}
-            </h2>
-            <p
-              className={`text-xs sm:text-sm leading-relaxed ${
-                app.status === 'NEEDS_COMPLETION' ? 'text-rose-800' : 'text-[#1D2923]'
-              }`}
-            >
-              {app.adminNotes || 'يرجى مراجعة بياناتك ومرفقاتك وتصحيح المطلوب.'}
-            </p>
+
+          <div className="space-y-2">
+            {app.adminReplies && app.adminReplies.length > 0 ? (
+              app.adminReplies.map((reply) => (
+                <div
+                  key={reply.id}
+                  className="p-3.5 rounded-2xl bg-white/90 border border-[#E5EAE2] space-y-1"
+                >
+                  <p className="text-xs sm:text-sm text-[#1D2923] leading-relaxed">
+                    {reply.text}
+                  </p>
+                  <div className="text-[11px] text-[#7C8980] font-mono">
+                    {reply.date}
+                    {reply.time ? ` • ${reply.time}` : ''}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p
+                className={`text-xs sm:text-sm leading-relaxed ${
+                  app.status === 'NEEDS_COMPLETION' ? 'text-rose-800' : 'text-[#1D2923]'
+                }`}
+              >
+                {app.adminNotes || 'يرجى مراجعة بياناتك ومرفقاتك وتصحيح المطلوب.'}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -500,7 +545,7 @@ export default function GraduateDashboardPage() {
                 onChange={(e) => setEditForm({ ...editForm, area: e.target.value })}
                 className={inputClass}
               >
-                {MUNICIPALITY_AREAS.map((area) => (
+                {areas.map((area) => (
                   <option key={area} value={area}>
                     {area}
                   </option>
@@ -555,7 +600,7 @@ export default function GraduateDashboardPage() {
                 onChange={(e) => setEditForm({ ...editForm, university: e.target.value })}
                 className={inputClass}
               >
-                {UNIVERSITIES.map((u) => (
+                {universities.map((u) => (
                   <option key={u} value={u}>
                     {u}
                   </option>
@@ -621,14 +666,19 @@ export default function GraduateDashboardPage() {
                   className="p-3 rounded-2xl bg-[#F7F8F3] border border-[#E5EAE2] space-y-2 text-xs"
                 >
                   <div className="font-bold text-[#1D2923]">{doc.label}</div>
-                  {editForm[doc.key] ? (
+                  {uploadingField === doc.key ? (
+                    <div className="flex items-center gap-1.5 text-[#173D32] py-1">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>جاري الرفع...</span>
+                    </div>
+                  ) : getFileMeta(editForm[doc.key]).name ? (
                     <div className="flex items-center justify-between gap-1.5 bg-white rounded-xl px-2.5 py-1.5 border border-[#E5EAE2]">
                       <span className="truncate text-[#173D32] font-medium">
-                        {editForm[doc.key]}
+                        {getFileMeta(editForm[doc.key]).name}
                       </span>
                       <button
                         type="button"
-                        onClick={() => setEditForm({ ...editForm, [doc.key]: '' })}
+                        onClick={() => setEditForm({ ...editForm, [doc.key]: null })}
                         className="text-rose-600 p-0.5 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -640,6 +690,7 @@ export default function GraduateDashboardPage() {
                       <span>رفع ملف</span>
                       <input
                         type="file"
+                        accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp"
                         className="hidden"
                         onChange={(e) => handleFileChange(doc.key, e)}
                       />
@@ -769,6 +820,8 @@ function ProfileRow({ icon: Icon, label, value, dir }) {
 }
 
 function AttachmentRow({ label, file, optional }) {
+  const { name, url } = getFileMeta(file)
+
   return (
     <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#F7F8F3] border border-[#E5EAE2] text-xs sm:text-sm">
       <div className="flex items-center gap-2.5 truncate">
@@ -778,15 +831,25 @@ function AttachmentRow({ label, file, optional }) {
         <div className="truncate">
           <div className="font-bold text-[#173D32]">{label}</div>
           <div className="text-xs text-[#7C8980] truncate">
-            {file || (optional ? 'لم يُرفق (اختياري)' : 'غير مرفق')}
+            {name || (optional ? 'لم يُرفق (اختياري)' : 'غير مرفق')}
           </div>
         </div>
       </div>
-      {file && (
+      {url ? (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#173D32] hover:bg-[#112F26] text-white text-[11px] font-bold shrink-0 transition-colors"
+        >
+          <span>عرض</span>
+          <ExternalLink className="w-3 h-3" />
+        </a>
+      ) : name ? (
         <span className="px-2.5 py-1 rounded-full bg-[#E7EEE4] text-[#173D32] text-[11px] font-bold shrink-0">
           مرفق
         </span>
-      )}
+      ) : null}
     </div>
   )
 }

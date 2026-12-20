@@ -1,0 +1,66 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'admin@almaya.gov.ly' ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        )
+      );
+    }
+
+    // حسابات المستخدمين
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'graduate';
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        (request.auth.uid == uid && request.resource.data.role == resource.data.role)
+      );
+      allow delete: if isAdmin();
+    }
+
+    // طلبات الخريجين (معرّف المستند = uid لمنع التقديم المكرر نهائياً)
+    match /applications/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && request.resource.data.status == 'NEW';
+
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && request.auth.uid == uid
+        && (resource.data.status == 'NEW' || resource.data.status == 'NEEDS_COMPLETION')
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.adminReplies == resource.data.adminReplies
+        && (
+          (resource.data.status == 'NEW' && request.resource.data.status == 'NEW') ||
+          (resource.data.status == 'NEEDS_COMPLETION' && request.resource.data.status == 'UNDER_REVIEW')
+        )
+      );
+
+      allow delete: if isAdmin() || (
+        isSignedIn()
+        && request.auth.uid == uid
+        && resource.data.status == 'NEW'
+      );
+    }
+
+    // إعدادات المنظومة (المحلات والجامعات — قراءة للجميع، تعديل للإدارة فقط)
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}

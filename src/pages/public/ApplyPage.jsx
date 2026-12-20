@@ -13,32 +13,34 @@ import {
   CheckCircle2,
   Lock,
   Copy,
+  Loader2,
+  ExternalLink,
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
-import { MUNICIPALITY_AREAS, UNIVERSITIES, DEGREE_LEVELS } from '../../data/mockData'
+import { DEGREE_LEVELS } from '../../data/mockData'
+import { uploadDocumentFile, getFileMeta } from '../../services/cloudinary'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/
-
 const GRADUATION_YEARS = Array.from({ length: 22 }, (_, i) => 2026 - i)
 
-function createDefaultForm(user) {
+function createDefaultForm(user, defaultArea, defaultUni) {
   return {
     fullName: user?.fullName || '',
     phone: user?.phone || '',
     email: user?.email || '',
-    area: MUNICIPALITY_AREAS[0],
+    area: defaultArea || '',
     address: '',
-    university: UNIVERSITIES[0],
+    university: defaultUni || '',
     otherUniversity: '',
     faculty: '',
     department: '',
     degree: 'بكالوريوس',
     graduationYear: 2025,
     gpa: '',
-    cv: '',
-    certificate: '',
-    additional: '',
+    cv: null,
+    certificate: null,
+    additional: null,
   }
 }
 
@@ -46,12 +48,17 @@ export default function ApplyPage() {
   const {
     currentUser,
     currentUserApplication,
+    areas,
+    universities,
     submitApplication,
     deleteApplication,
     loadApplicationDraft,
     saveApplicationDraft,
   } = useApp()
   const navigate = useNavigate()
+
+  const defaultArea = areas[0] || ''
+  const defaultUni = universities[0] || ''
 
   const initialDraft = currentUser ? loadApplicationDraft(currentUser.id) : null
   const isReturningFromClosedSession =
@@ -60,40 +67,40 @@ export default function ApplyPage() {
   const [step, setStep] = useState(() => initialDraft?.step || 1)
   const [form, setForm] = useState(() =>
     initialDraft?.form
-      ? { ...createDefaultForm(currentUser), ...initialDraft.form }
-      : createDefaultForm(currentUser)
+      ? { ...createDefaultForm(currentUser, defaultArea, defaultUni), ...initialDraft.form }
+      : createDefaultForm(currentUser, defaultArea, defaultUni)
   )
   const [restoredDraft, setRestoredDraft] = useState(() => Boolean(initialDraft?.form))
   const [errors, setErrors] = useState({})
+  const [uploadingField, setUploadingField] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [submittedApp, setSubmittedApp] = useState(null)
   const [copiedId, setCopiedId] = useState(false)
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false)
   const loadedUserIdRef = useRef(currentUser?.id || null)
 
-  // عند تغيير المستخدم، استرجع مسودته المحفوظة أو عبّئ بيانات حسابه تلقائياً
   useEffect(() => {
     if (!currentUser) return
     if (loadedUserIdRef.current !== currentUser.id) {
       loadedUserIdRef.current = currentUser.id
       const saved = loadApplicationDraft(currentUser.id)
       if (saved?.form) {
-        setForm({ ...createDefaultForm(currentUser), ...saved.form })
+        setForm({ ...createDefaultForm(currentUser, defaultArea, defaultUni), ...saved.form })
         setStep(saved.step || 1)
         setRestoredDraft(true)
       } else {
-        setForm(createDefaultForm(currentUser))
+        setForm(createDefaultForm(currentUser, defaultArea, defaultUni))
         setStep(1)
         setRestoredDraft(false)
       }
     }
-  }, [currentUser, loadApplicationDraft])
+  }, [currentUser, defaultArea, defaultUni, loadApplicationDraft])
 
-  // حفظ المسودة والمرحلة تلقائياً في localStorage حتى يكمل الخريج من حيث توقف
   useEffect(() => {
-    if (!currentUser || currentUserApplication) return
+    if (!currentUser || currentUserApplication || submittedApp) return
     saveApplicationDraft(currentUser.id, { step, form })
-  }, [currentUser, currentUserApplication, step, form, saveApplicationDraft])
+  }, [currentUser, currentUserApplication, submittedApp, step, form, saveApplicationDraft])
 
   const handleChange = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }))
@@ -103,10 +110,25 @@ export default function ApplyPage() {
     if (submitError) setSubmitError('')
   }
 
-  const handleFileSelect = (field, event) => {
+  // رفع حقيقي للملف عبر Cloudinary
+  const handleFileSelect = async (field, event) => {
     const file = event.target.files?.[0]
-    if (file) {
-      handleChange(field, file.name)
+    event.target.value = ''
+    if (!file) return
+
+    setUploadingField(field)
+    setErrors((prev) => ({ ...prev, [field]: '' }))
+
+    try {
+      const uploaded = await uploadDocumentFile(file)
+      handleChange(field, uploaded)
+    } catch (err) {
+      setErrors((prev) => ({
+        ...prev,
+        [field]: err.message || 'تعذّر رفع الملف',
+      }))
+    } finally {
+      setUploadingField(null)
     }
   }
 
@@ -143,10 +165,10 @@ export default function ApplyPage() {
     }
 
     if (targetStep === 3) {
-      if (!form.cv) {
+      if (!getFileMeta(form.cv).name) {
         nextErrors.cv = 'يرجى إرفاق السيرة الذاتية'
       }
-      if (!form.certificate) {
+      if (!getFileMeta(form.certificate).name) {
         nextErrors.certificate = 'يرجى إرفاق شهادة التخرج'
       }
     }
@@ -166,38 +188,44 @@ export default function ApplyPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
+    if (uploadingField) return
     if (!validateStep(3)) return
 
     const finalUniversity =
       form.university === 'أخرى' ? form.otherUniversity.trim() : form.university
 
-    const res = submitApplication({
-      fullName: form.fullName.trim().replace(/\s+/g, ' '),
-      phone: form.phone.trim(),
-      email: form.email.trim(),
-      area: form.area,
-      address: form.address.trim(),
-      university: finalUniversity,
-      faculty: form.faculty.trim(),
-      department: form.department.trim(),
-      degree: form.degree,
-      graduationYear: Number(form.graduationYear),
-      gpa: form.gpa.trim(),
-      files: {
-        cv: form.cv,
-        certificate: form.certificate,
-        additional: form.additional,
-      },
-    })
+    setSubmitting(true)
+    try {
+      const res = await submitApplication({
+        fullName: form.fullName.trim().replace(/\s+/g, ' '),
+        phone: form.phone.trim(),
+        email: form.email.trim(),
+        area: form.area,
+        address: form.address.trim(),
+        university: finalUniversity,
+        faculty: form.faculty.trim(),
+        department: form.department.trim(),
+        degree: form.degree,
+        graduationYear: Number(form.graduationYear),
+        gpa: form.gpa.trim(),
+        files: {
+          cv: getFileMeta(form.cv),
+          certificate: getFileMeta(form.certificate),
+          additional: getFileMeta(form.additional),
+        },
+      })
 
-    if (!res.ok) {
-      setSubmitError(res.error)
-      return
+      if (!res.ok) {
+        setSubmitError(res.error)
+        return
+      }
+
+      setSubmittedApp(res.application)
+    } finally {
+      setSubmitting(false)
     }
-
-    setSubmittedApp(res.application)
   }
 
   const handleCopyId = () => {
@@ -207,9 +235,9 @@ export default function ApplyPage() {
     setTimeout(() => setCopiedId(false), 2000)
   }
 
-  const handleConfirmDeleteSubmitted = () => {
-    if (submittedApp?.id) {
-      deleteApplication(submittedApp.id)
+  const handleConfirmDeleteSubmitted = async () => {
+    if (submittedApp?.docId || submittedApp?.id) {
+      await deleteApplication(submittedApp.docId || submittedApp.id)
     }
     setConfirmCancelOpen(false)
     setSubmittedApp(null)
@@ -223,13 +251,7 @@ export default function ApplyPage() {
           <div className="w-12 h-12 rounded-2xl bg-[#E7EEE4] text-[#173D32] flex items-center justify-center mx-auto">
             <Lock className="w-6 h-6" />
           </div>
-          <h1 className="text-xl font-extrabold text-[#173D32]">
-            سجّل الدخول أولاً للمتابعة
-          </h1>
-          <p className="text-sm text-[#7C8980] leading-relaxed">
-            لتسجيل بياناتك في منظومة روافد، يلزم إنشاء حساب أو تسجيل الدخول أولاً حتى تتمكن من
-            متابعة حالة طلبك لاحقاً.
-          </p>
+          <h1 className="text-xl font-extrabold text-[#173D32]">سجّل الدخول أولاً للمتابعة</h1>
           <div className="pt-2 flex flex-col sm:flex-row gap-2.5 justify-center">
             <Link
               to="/signup"
@@ -253,7 +275,6 @@ export default function ApplyPage() {
     return <Navigate to="/dashboard" replace />
   }
 
-  // إذا سكّر المستخدم المتصفح وعاد للرابط /apply مباشرة مع وجود مسودة محفوظة، نسأله أولاً في /dashboard
   if (isReturningFromClosedSession && !submittedApp) {
     return <Navigate to="/dashboard" replace />
   }
@@ -265,24 +286,22 @@ export default function ApplyPage() {
   ]
 
   const inputClass = (hasError) =>
-    `w-full px-4 py-3 rounded-xl bg-[#F7F8F3] border text-sm text-[#1D2923] placeholder:text-[#7C8980]/80 focus:bg-white focus:outline-none transition-colors ${hasError
-      ? 'border-rose-400 focus:border-rose-500'
-      : 'border-[#E5EAE2] focus:border-[#173D32]'
+    `w-full px-4 py-3 rounded-xl bg-[#F7F8F3] border text-sm text-[#1D2923] placeholder:text-[#7C8980]/80 focus:bg-white focus:outline-none transition-colors ${
+      hasError
+        ? 'border-rose-400 focus:border-rose-500'
+        : 'border-[#E5EAE2] focus:border-[#173D32]'
     }`
 
   const progressWidth = step === 1 ? '33.3%' : step === 2 ? '66.6%' : '100%'
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-8 sm:py-12 space-y-6">
-      {/* العنوان ومؤشر التقدم */}
       <div className="space-y-4">
         <div className="text-center space-y-1">
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#173D32]">
             تسجيل بيانات الخريج
           </h1>
-          <p className="text-xs sm:text-sm text-[#7C8980]">
-            المرحلة {step} من 3
-          </p>
+          <p className="text-xs sm:text-sm text-[#7C8980]">المرحلة {step} من 3</p>
         </div>
 
         {/* شريط المراحل الثلاث */}
@@ -300,20 +319,22 @@ export default function ApplyPage() {
                     if (item.id < step) setStep(item.id)
                   }}
                   disabled={item.id > step}
-                  className={`min-w-0 flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 py-2 px-1.5 sm:px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-colors ${isCurrent
-                    ? 'bg-[#E7EEE4] text-[#173D32]'
-                    : isDone
+                  className={`min-w-0 flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 py-2 px-1.5 sm:px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-colors ${
+                    isCurrent
+                      ? 'bg-[#E7EEE4] text-[#173D32]'
+                      : isDone
                       ? 'text-[#173D32] hover:bg-[#F7F8F3] cursor-pointer'
                       : 'text-[#7C8980] opacity-70 cursor-default'
-                    }`}
+                  }`}
                 >
                   <span
-                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${isDone
-                      ? 'bg-[#173D32] text-white'
-                      : isCurrent
+                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                      isDone
+                        ? 'bg-[#173D32] text-white'
+                        : isCurrent
                         ? 'bg-[#FFD60A] text-[#173D32]'
                         : 'bg-[#F7F8F3] border border-[#E5EAE2] text-[#7C8980]'
-                      }`}
+                    }`}
                   >
                     {isDone ? <Check className="w-4 h-4" /> : <Icon className="w-3.5 h-3.5" />}
                   </span>
@@ -332,7 +353,6 @@ export default function ApplyPage() {
         </div>
       </div>
 
-      {/* تنبيه لطيف عند استرجاع مسودة محفوظة */}
       {restoredDraft && (
         <div className="px-4 py-2.5 rounded-2xl bg-[#E7EEE4]/80 border border-[#E5EAE2] text-xs font-semibold text-[#173D32] flex items-center justify-between gap-2">
           <span>تم استرجاع بياناتك المحفوظة لتكمل من حيث توقفت.</span>
@@ -346,7 +366,6 @@ export default function ApplyPage() {
         </div>
       )}
 
-      {/* بطاقة النموذج */}
       <form
         onSubmit={handleSubmit}
         className="bg-white rounded-3xl border border-[#E5EAE2] p-6 sm:p-8 shadow-xs space-y-6"
@@ -381,9 +400,7 @@ export default function ApplyPage() {
                 onChange={(e) => handleChange('fullName', e.target.value)}
                 className={inputClass(errors.fullName)}
               />
-              {errors.fullName && (
-                <p className="mt-1 text-xs text-rose-600">{errors.fullName}</p>
-              )}
+              {errors.fullName && <p className="mt-1 text-xs text-rose-600">{errors.fullName}</p>}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -398,9 +415,7 @@ export default function ApplyPage() {
                   onChange={(e) => handleChange('phone', e.target.value)}
                   className={`${inputClass(errors.phone)} text-right`}
                 />
-                {errors.phone && (
-                  <p className="mt-1 text-xs text-rose-600">{errors.phone}</p>
-                )}
+                {errors.phone && <p className="mt-1 text-xs text-rose-600">{errors.phone}</p>}
               </div>
 
               <div>
@@ -414,9 +429,7 @@ export default function ApplyPage() {
                   onChange={(e) => handleChange('email', e.target.value)}
                   className={`${inputClass(errors.email)} text-right`}
                 />
-                {errors.email && (
-                  <p className="mt-1 text-xs text-rose-600">{errors.email}</p>
-                )}
+                {errors.email && <p className="mt-1 text-xs text-rose-600">{errors.email}</p>}
               </div>
             </div>
 
@@ -429,7 +442,7 @@ export default function ApplyPage() {
                 onChange={(e) => handleChange('area', e.target.value)}
                 className={inputClass(false)}
               >
-                {MUNICIPALITY_AREAS.map((area) => (
+                {areas.map((area) => (
                   <option key={area} value={area}>
                     {area}
                   </option>
@@ -448,9 +461,7 @@ export default function ApplyPage() {
                 placeholder="مثال: قرب الميدان الرئيسي، شارع المسجد"
                 className={inputClass(errors.address)}
               />
-              {errors.address && (
-                <p className="mt-1 text-xs text-rose-600">{errors.address}</p>
-              )}
+              {errors.address && <p className="mt-1 text-xs text-rose-600">{errors.address}</p>}
             </div>
           </div>
         )}
@@ -509,7 +520,7 @@ export default function ApplyPage() {
                 onChange={(e) => handleChange('university', e.target.value)}
                 className={inputClass(false)}
               >
-                {UNIVERSITIES.map((uni) => (
+                {universities.map((uni) => (
                   <option key={uni} value={uni}>
                     {uni}
                   </option>
@@ -547,9 +558,7 @@ export default function ApplyPage() {
                   placeholder="مثال: كلية الهندسة"
                   className={inputClass(errors.faculty)}
                 />
-                {errors.faculty && (
-                  <p className="mt-1 text-xs text-rose-600">{errors.faculty}</p>
-                )}
+                {errors.faculty && <p className="mt-1 text-xs text-rose-600">{errors.faculty}</p>}
               </div>
 
               <div>
@@ -585,45 +594,46 @@ export default function ApplyPage() {
           </div>
         )}
 
-        {/* المرحلة 3: المرفقات */}
+        {/* المرحلة 3: المرفقات الحقيقية عبر Cloudinary */}
         {step === 3 && (
           <div className="space-y-5">
             <div className="pb-2 border-b border-[#E5EAE2]">
               <h2 className="text-base sm:text-lg font-extrabold text-[#173D32]">
                 المرفقات والوثائق
               </h2>
+              <p className="text-xs text-[#7C8980] mt-0.5">
+                الصيغ المسموحة: PDF أو صور (بحد أقصى 5 ميجابايت لكل ملف).
+              </p>
             </div>
 
             <FileUploadBox
               title="السيرة الذاتية (CV)"
               required
-              fileName={form.cv}
+              fileEntry={form.cv}
+              uploading={uploadingField === 'cv'}
               error={errors.cv}
-              sampleName="السيرة_الذاتية.pdf"
               onSelect={(e) => handleFileSelect('cv', e)}
-              onUseSample={() => handleChange('cv', 'السيرة_الذاتية.pdf')}
-              onRemove={() => handleChange('cv', '')}
+              onRemove={() => handleChange('cv', null)}
             />
 
             <FileUploadBox
               title="شهادة أو إفادة التخرج"
               required
-              fileName={form.certificate}
+              fileEntry={form.certificate}
+              uploading={uploadingField === 'certificate'}
               error={errors.certificate}
-              sampleName="شهادة_التخرج.pdf"
               onSelect={(e) => handleFileSelect('certificate', e)}
-              onUseSample={() => handleChange('certificate', 'شهادة_التخرج.pdf')}
-              onRemove={() => handleChange('certificate', '')}
+              onRemove={() => handleChange('certificate', null)}
             />
 
             <FileUploadBox
               title="مستندات إضافية"
               required={false}
-              fileName={form.additional}
-              sampleName="كشف_الدرجات.pdf"
+              fileEntry={form.additional}
+              uploading={uploadingField === 'additional'}
+              error={errors.additional}
               onSelect={(e) => handleFileSelect('additional', e)}
-              onUseSample={() => handleChange('additional', 'كشف_الدرجات.pdf')}
-              onRemove={() => handleChange('additional', '')}
+              onRemove={() => handleChange('additional', null)}
             />
 
             <div className="rounded-2xl bg-[#F7F8F3] border border-[#E5EAE2] p-4 space-y-2 text-xs">
@@ -680,10 +690,15 @@ export default function ApplyPage() {
           ) : (
             <button
               type="submit"
-              className="inline-flex items-center gap-2 px-7 py-3 rounded-full bg-[#FFD60A] hover:bg-[#F0C800] text-[#173D32] text-sm font-extrabold transition-colors cursor-pointer"
+              disabled={submitting || Boolean(uploadingField)}
+              className="inline-flex items-center gap-2 px-7 py-3 rounded-full bg-[#FFD60A] hover:bg-[#F0C800] disabled:opacity-60 text-[#173D32] text-sm font-extrabold transition-colors cursor-pointer"
             >
-              <Check className="w-4 h-4" />
-              <span>إرسال الطلب</span>
+              {submitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Check className="w-4 h-4" />
+              )}
+              <span>{submitting ? 'جاري الإرسال...' : 'إرسال الطلب'}</span>
             </button>
           )}
         </div>
@@ -747,7 +762,6 @@ export default function ApplyPage() {
         </div>
       )}
 
-      {/* تأكيد إلغاء الطلب بعد الإرسال */}
       <ConfirmModal
         open={confirmCancelOpen}
         title="تأكيد إلغاء الطلب"
@@ -762,15 +776,18 @@ export default function ApplyPage() {
   )
 }
 
-function FileUploadBox({ title, required, fileName, error, sampleName, onSelect, onUseSample, onRemove }) {
+function FileUploadBox({ title, required, fileEntry, uploading, error, onSelect, onRemove }) {
+  const { name, url } = getFileMeta(fileEntry)
+
   return (
     <div
-      className={`rounded-2xl p-4 border transition-colors ${error
-        ? 'bg-rose-50/40 border-rose-300'
-        : fileName
+      className={`rounded-2xl p-4 border transition-colors ${
+        error
+          ? 'bg-rose-50/40 border-rose-300'
+          : name
           ? 'bg-[#E7EEE4]/40 border-[#173D32]/30'
           : 'bg-[#F7F8F3] border-[#E5EAE2]'
-        }`}
+      }`}
     >
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <span className="text-xs sm:text-sm font-bold text-[#1D2923]">
@@ -781,49 +798,57 @@ function FileUploadBox({ title, required, fileName, error, sampleName, onSelect,
             <span className="text-[#7C8980] font-normal">(اختياري)</span>
           )}
         </span>
-        {fileName && (
+        {name && (
           <span className="text-[11px] font-bold text-[#173D32] bg-[#E7EEE4] px-2.5 py-0.5 rounded-full">
-            تم الإرفاق
+            تم الرفع
           </span>
         )}
       </div>
 
-      {fileName ? (
+      {uploading ? (
+        <div className="flex items-center gap-2 text-xs font-bold text-[#173D32] py-2">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>جاري رفع الملف...</span>
+        </div>
+      ) : name ? (
         <div className="flex items-center justify-between gap-3 bg-white border border-[#E5EAE2] rounded-xl px-3.5 py-2.5 text-xs">
           <div className="flex items-center gap-2 truncate text-[#1D2923] font-medium">
             <FileText className="w-4 h-4 text-[#173D32] shrink-0" />
-            <span className="truncate">{fileName}</span>
+            <span className="truncate">{name}</span>
           </div>
-          <button
-            type="button"
-            onClick={onRemove}
-            className="text-rose-600 hover:bg-rose-50 p-1.5 rounded-lg transition-colors cursor-pointer shrink-0"
-            title="إزالة الملف"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {url && (
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#173D32] hover:bg-[#E7EEE4] p-1.5 rounded-lg transition-colors"
+                title="معاينة الملف"
+              >
+                <ExternalLink className="w-4 h-4" />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={onRemove}
+              className="text-rose-600 hover:bg-rose-50 p-1.5 rounded-lg transition-colors cursor-pointer"
+              title="إزالة الملف"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#173D32] hover:bg-[#112F26] text-white text-xs font-bold cursor-pointer transition-colors">
-            <Upload className="w-3.5 h-3.5" />
-            <span>اختيار ملف</span>
-            <input
-              type="file"
-              accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
-              onChange={onSelect}
-              className="hidden"
-            />
-          </label>
-
-          <button
-            type="button"
-            onClick={onUseSample}
-            className="max-w-full px-3.5 py-2 rounded-full bg-white border border-[#E5EAE2] hover:border-[#173D32] text-[#7C8980] hover:text-[#173D32] text-xs font-semibold transition-colors cursor-pointer break-words"
-          >
-            استخدام ملف تجريبي ({sampleName})
-          </button>
-        </div>
+        <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#173D32] hover:bg-[#112F26] text-white text-xs font-bold cursor-pointer transition-colors">
+          <Upload className="w-3.5 h-3.5" />
+          <span>اختيار ورفع ملف</span>
+          <input
+            type="file"
+            accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp"
+            onChange={onSelect}
+            className="hidden"
+          />
+        </label>
       )}
 
       {error && <p className="mt-1.5 text-xs text-rose-600">{error}</p>}

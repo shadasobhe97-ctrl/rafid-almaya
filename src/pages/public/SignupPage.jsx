@@ -19,6 +19,7 @@ export default function SignupPage() {
   })
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
+  const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState({})
   const [serverError, setServerError] = useState('')
 
@@ -64,24 +65,29 @@ export default function SignupPage() {
     return Object.keys(nextErrors).length === 0
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     if (!validate()) return
 
-    const res = registerGraduate({
-      fullName: form.fullName.trim().replace(/\s+/g, ' '),
-      phone: form.phone.trim(),
-      email: form.email.trim(),
-      password: form.password,
-    })
+    setLoading(true)
+    try {
+      const res = await registerGraduate({
+        fullName: form.fullName.trim().replace(/\s+/g, ' '),
+        phone: form.phone.trim(),
+        email: form.email.trim(),
+        password: form.password,
+      })
 
-    if (!res.ok) {
-      setServerError(res.error)
-      return
+      if (!res.ok) {
+        setServerError(res.error)
+        return
+      }
+
+      sessionStorage.setItem('rafid_apply_session', '1')
+      navigate('/apply', { replace: true })
+    } finally {
+      setLoading(false)
     }
-
-    sessionStorage.setItem('rafid_apply_session', '1')
-    navigate('/apply', { replace: true })
   }
 
   const inputClass = (hasError) =>
@@ -227,9 +233,10 @@ export default function SignupPage() {
           {/* زر الإنشاء */}
           <button
             type="submit"
-            className="w-full mt-2 py-3.5 rounded-full bg-[#FFD60A] hover:bg-[#F0C800] text-[#173D32] font-extrabold text-sm sm:text-base transition-colors cursor-pointer"
+            disabled={loading}
+            className="w-full mt-2 py-3.5 rounded-full bg-[#FFD60A] hover:bg-[#F0C800] disabled:opacity-60 text-[#173D32] font-extrabold text-sm sm:text-base transition-colors cursor-pointer"
           >
-            إنشاء الحساب والمتابعة
+            {loading ? 'جاري إنشاء الحساب...' : 'إنشاء الحساب والمتابعة'}
           </button>
         </form>
 
