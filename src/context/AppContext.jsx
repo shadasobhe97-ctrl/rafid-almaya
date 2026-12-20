@@ -566,7 +566,7 @@ export function AppProvider({ children }) {
     const targetDocId =
       targetApp?.docId ||
       (currentUserApplication &&
-      (currentUserApplication.docId === docId || currentUserApplication.id === docId)
+        (currentUserApplication.docId === docId || currentUserApplication.id === docId)
         ? currentUserApplication.docId
         : docId)
 
@@ -637,7 +637,7 @@ export function AppProvider({ children }) {
     const targetDocId =
       applications.find((a) => a.docId === docId || a.id === docId)?.docId ||
       (currentUserApplication &&
-      (currentUserApplication.docId === docId || currentUserApplication.id === docId)
+        (currentUserApplication.docId === docId || currentUserApplication.id === docId)
         ? currentUserApplication.docId
         : docId)
 
