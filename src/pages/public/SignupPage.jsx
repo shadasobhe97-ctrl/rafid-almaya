@@ -49,7 +49,7 @@ export default function SignupPage() {
       nextErrors.phone = 'رقم الهاتف غير صحيح'
     }
 
-    if (!EMAIL_REGEX.test(form.email.trim())) {
+    if (form.email.trim() && !EMAIL_REGEX.test(form.email.trim())) {
       nextErrors.email = 'البريد الإلكتروني غير صحيح'
     }
 
@@ -157,17 +157,17 @@ export default function SignupPage() {
             )}
           </div>
 
-          {/* البريد الإلكتروني */}
+          {/* البريد الإلكتروني (اختياري) */}
           <div>
             <label className="block text-xs sm:text-sm font-bold text-[#1D2923] mb-1.5">
-              البريد الإلكتروني
+              البريد الإلكتروني <span className="text-[#7C8980] font-normal">(اختياري)</span>
             </label>
             <input
               type="email"
               dir="ltr"
               value={form.email}
               onChange={(e) => handleChange('email', e.target.value)}
-              placeholder="name@example.com"
+              placeholder="name@example.com (اختياري)"
               className={`${inputClass(errors.email)} text-right`}
             />
             {errors.email && (

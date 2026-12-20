@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import ConfirmModal from '../components/ui/ConfirmModal'
+import NotificationBell from '../components/ui/NotificationBell'
 import rafidLogo from '../assets/rafid-logo.png'
 
 export default function AdminLayout() {
@@ -171,6 +172,8 @@ export default function AdminLayout() {
               {currentTitle}
             </h1>
           </div>
+
+          <NotificationBell />
         </header>
 
         {/* محتوى الصفحة الإدارية */}

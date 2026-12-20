@@ -144,7 +144,7 @@ export default function ApplyPage() {
       if (!/^\d{9,15}$/.test(cleanPhone)) {
         nextErrors.phone = 'رقم الهاتف غير صحيح'
       }
-      if (!EMAIL_REGEX.test(form.email.trim())) {
+      if (form.email.trim() && !EMAIL_REGEX.test(form.email.trim())) {
         nextErrors.email = 'البريد الإلكتروني غير صحيح'
       }
       if (!form.address.trim() || form.address.trim().length < 4) {
@@ -420,13 +420,14 @@ export default function ApplyPage() {
 
               <div>
                 <label className="block text-xs sm:text-sm font-bold text-[#1D2923] mb-1.5">
-                  البريد الإلكتروني
+                  البريد الإلكتروني <span className="text-[#7C8980] font-normal">(اختياري)</span>
                 </label>
                 <input
                   type="email"
                   dir="ltr"
                   value={form.email}
                   onChange={(e) => handleChange('email', e.target.value)}
+                  placeholder="اختياري"
                   className={`${inputClass(errors.email)} text-right`}
                 />
                 {errors.email && <p className="mt-1 text-xs text-rose-600">{errors.email}</p>}

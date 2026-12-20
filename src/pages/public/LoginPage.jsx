@@ -8,7 +8,7 @@ export default function LoginPage() {
   const { loginGraduate, resetGraduatePassword } = useApp()
   const navigate = useNavigate()
 
-  const [email, setEmail] = useState('')
+  const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -25,14 +25,14 @@ export default function LoginPage() {
     e.preventDefault()
     setError('')
 
-    if (!email.trim() || !password) {
-      setError('أدخل البريد الإلكتروني وكلمة المرور')
+    if (!identifier.trim() || !password) {
+      setError('أدخل رقم الهاتف وكلمة المرور')
       return
     }
 
     setLoading(true)
     try {
-      const res = await loginGraduate({ email, password })
+      const res = await loginGraduate({ identifier, password })
       if (!res.ok) {
         setError(res.error)
         return
@@ -166,17 +166,17 @@ export default function LoginPage() {
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
               <div>
                 <label className="block text-xs sm:text-sm font-bold text-[#1D2923] mb-1.5">
-                  البريد الإلكتروني
+                  رقم الهاتف
                 </label>
                 <input
-                  type="email"
+                  type="text"
                   dir="ltr"
-                  value={email}
+                  value={identifier}
                   onChange={(e) => {
-                    setEmail(e.target.value)
+                    setIdentifier(e.target.value)
                     if (error) setError('')
                   }}
-                  placeholder="name@example.com"
+                  placeholder="091-0000000"
                   className="w-full px-4 py-3 rounded-xl bg-[#F7F8F3] border border-[#E5EAE2] text-sm text-[#1D2923] text-right placeholder:text-[#7C8980]/80 focus:bg-white focus:border-[#173D32] focus:outline-none transition-colors"
                 />
               </div>

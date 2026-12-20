@@ -15,6 +15,7 @@ import AdminApplicationsPage from './pages/admin/AdminApplicationsPage'
 import AdminApplicationDetailsPage from './pages/admin/AdminApplicationDetailsPage'
 import AdminReportsPage from './pages/admin/AdminReportsPage'
 import AdminSettingsPage from './pages/admin/AdminSettingsPage'
+import NotificationToast from './components/ui/NotificationToast'
 
 function ScrollToTop() {
   const { pathname, hash } = useLocation()
@@ -148,6 +149,7 @@ export default function App() {
       <BrowserRouter>
         <ScrollToTop />
         <AppRoutes />
+        <NotificationToast />
       </BrowserRouter>
     </AppProvider>
   )

@@ -62,5 +62,18 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+
+    // اشتراكات إشعارات الخلفية (Web Push) لأجهزة إدارة البلدية
+    match /adminPushSubscriptions/{deviceId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // اشتراكات إشعارات الخلفية (Web Push) لأجهزة الخريجين
+    match /userPushSubscriptions/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create, update: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+    }
   }
 }

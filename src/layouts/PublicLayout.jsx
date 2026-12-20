@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Menu, X, LogOut, Phone, Mail, MapPin, ShieldCheck } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import ConfirmModal from '../components/ui/ConfirmModal'
+import NotificationBell from '../components/ui/NotificationBell'
 import rafidLogo from '../assets/rafid-logo.png'
 
 export default function PublicLayout() {
@@ -123,15 +124,18 @@ export default function PublicLayout() {
             </button>
 
             {currentUser ? (
-              /* وضع الخريج المسجّل: الشعار + زر تسجيل الخروج فقط بدون زحمة */
-              <button
-                type="button"
-                onClick={() => setLogoutModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs sm:text-sm font-bold bg-[#F7F8F3] hover:bg-rose-50 text-[#1D2923] hover:text-rose-700 border border-[#E5EAE2] hover:border-rose-200 transition-colors cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>تسجيل الخروج</span>
-              </button>
+              /* وضع الخريج المسجّل: جرس الإشعارات + زر تسجيل الخروج */
+              <div className="flex items-center gap-2">
+                <NotificationBell />
+                <button
+                  type="button"
+                  onClick={() => setLogoutModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs sm:text-sm font-bold bg-[#F7F8F3] hover:bg-rose-50 text-[#1D2923] hover:text-rose-700 border border-[#E5EAE2] hover:border-rose-200 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>تسجيل الخروج</span>
+                </button>
+              </div>
             ) : (
               /* وضع الزائر: روابط الصفحة الرئيسية + دخول وسجل الآن */
               <>

@@ -20,6 +20,7 @@ import {
   MapPin,
   ExternalLink,
   Loader2,
+  BellRing,
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { DEGREE_LEVELS } from '../../data/mockData'
@@ -40,6 +41,8 @@ export default function GraduateDashboardPage() {
     loadApplicationDraft,
     clearApplicationDraft,
     logoutGraduate,
+    notificationPermission,
+    enableNotifications,
   } = useApp()
   const navigate = useNavigate()
 
@@ -294,6 +297,27 @@ export default function GraduateDashboardPage() {
             className="text-white/70 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* شريط خفيف لتفعيل الإشعارات بالصوت (يختفي تلقائياً بمجرد التفعيل) */}
+      {notificationPermission === 'default' && (
+        <div className="p-4 rounded-3xl bg-[#E7EEE4] border border-[#D8E5D4] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-2xl bg-white text-[#173D32] flex items-center justify-center shrink-0">
+              <BellRing className="w-4 h-4" />
+            </div>
+            <div className="text-xs sm:text-sm font-bold text-[#173D32]">
+              فعّل الإشعارات ليصلك رد بلدية الماية فوراً بصوت تنبيه
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => enableNotifications()}
+            className="px-5 py-2 rounded-full bg-[#FFD60A] hover:bg-[#F0C800] text-[#173D32] text-xs font-extrabold transition-colors shrink-0 cursor-pointer"
+          >
+            تفعيل الإشعارات
           </button>
         </div>
       )}
@@ -751,7 +775,7 @@ export default function GraduateDashboardPage() {
               <dl className="divide-y divide-[#E5EAE2]">
                 <ProfileRow icon={User} label="الاسم الكامل" value={app.fullName} />
                 <ProfileRow icon={Phone} label="رقم الهاتف" value={app.phone} dir="ltr" />
-                <ProfileRow icon={Mail} label="البريد الإلكتروني" value={app.email} dir="ltr" />
+                <ProfileRow icon={Mail} label="البريد الإلكتروني" value={app.email || 'غير مضاف'} dir={app.email ? 'ltr' : undefined} />
                 <ProfileRow icon={MapPin} label="منطقة الإقامة" value={app.area} />
                 <ProfileRow icon={MapPin} label="العنوان" value={app.address} />
               </dl>

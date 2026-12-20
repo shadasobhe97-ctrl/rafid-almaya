@@ -182,7 +182,7 @@ export default function AdminApplicationDetailsPage() {
               <dl className="divide-y divide-[#E5EAE2]">
                 <DetailRow label="الاسم الكامل" value={app.fullName} />
                 <DetailRow label="رقم الهاتف" value={app.phone} dir="ltr" />
-                <DetailRow label="البريد الإلكتروني" value={app.email} dir="ltr" />
+                <DetailRow label="البريد الإلكتروني" value={app.email || 'غير مضاف'} dir={app.email ? 'ltr' : undefined} />
                 <DetailRow label="منطقة الإقامة" value={app.area} />
                 <DetailRow label="العنوان" value={app.address} />
                 <DetailRow label="تاريخ التقديم" value={app.submissionDate} dir="ltr" />
