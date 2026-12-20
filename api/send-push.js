@@ -4,6 +4,8 @@ import webpush from 'web-push'
 const ALLOWED_ORIGINS = [
   'https://rafid-almaya-2026.web.app',
   'https://rafid-almaya-2026.firebaseapp.com',
+  'https://rafid-almaya-admin.web.app',
+  'https://rafid-almaya-admin.firebaseapp.com',
   'http://localhost:5173',
 ]
 

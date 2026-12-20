@@ -42,6 +42,7 @@ export default function GraduateDashboardPage() {
     clearApplicationDraft,
     logoutGraduate,
     notificationPermission,
+    pushConnected,
     enableNotifications,
   } = useApp()
   const navigate = useNavigate()
@@ -301,15 +302,16 @@ export default function GraduateDashboardPage() {
         </div>
       )}
 
-      {/* شريط خفيف لتفعيل الإشعارات بالصوت (يختفي تلقائياً بمجرد التفعيل) */}
-      {notificationPermission === 'default' && (
+      {/* شريط خفيف لتفعيل الإشعارات بالصوت والربط بالخلفية (يختفي تلقائياً بمجرد الاتصال) */}
+      {(notificationPermission === 'default' ||
+        (notificationPermission === 'granted' && !pushConnected)) && (
         <div className="p-4 rounded-3xl bg-[#E7EEE4] border border-[#D8E5D4] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-2xl bg-white text-[#173D32] flex items-center justify-center shrink-0">
               <BellRing className="w-4 h-4" />
             </div>
             <div className="text-xs sm:text-sm font-bold text-[#173D32]">
-              فعّل الإشعارات ليصلك رد بلدية الماية فوراً بصوت تنبيه
+              فعّل الإشعارات ليصلك رد بلدية الماية فوراً بصوت تنبيه حتى لو الهاتف مقفل
             </div>
           </div>
           <button

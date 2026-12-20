@@ -12,16 +12,19 @@ import {
   doc,
   getDoc,
   setDoc,
+  addDoc,
   updateDoc,
   deleteDoc,
   onSnapshot,
+  query,
+  where,
   serverTimestamp,
 } from '@firebase/firestore'
 import { auth, db } from '../services/firebase'
 import { MUNICIPALITY_AREAS, UNIVERSITIES } from '../data/mockData'
 import {
   getNotificationPermission,
-  registerServiceWorker,
+  getReadyServiceWorker,
   unlockNotificationAudio,
   requestAndSubscribePush,
   getExistingPushSubscription,
@@ -71,6 +74,11 @@ function getOrCreateDeviceId() {
   }
 }
 
+function formatNowTime(ms) {
+  const d = ms ? new Date(ms) : new Date()
+  return `${d.toISOString().slice(0, 10)} • ${d.toTimeString().slice(0, 5)}`
+}
+
 function mapAuthError(error, { isPhoneSignup = false, isGraduateLogin = false } = {}) {
   const code = error?.code || ''
   switch (code) {
@@ -106,38 +114,32 @@ export function AppProvider({ children }) {
   const [areas, setAreas] = useState(MUNICIPALITY_AREAS)
   const [universities, setUniversities] = useState(UNIVERSITIES)
 
-  // حالة الإشعارات والتنبيهات الفورية
+  // حالة الإشعارات المحفوظة في Firestore + حالة اتصال Push
   const [notifications, setNotifications] = useState([])
-  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0)
   const [activeToast, setActiveToast] = useState(null)
   const [notificationPermission, setNotificationPermission] = useState(() =>
     getNotificationPermission()
   )
+  const [pushConnected, setPushConnected] = useState(false)
 
   const toastTimerRef = useRef(null)
-  const knownAdminAppIdsRef = useRef(null)
-  const prevGraduateAppRef = useRef(null)
+  const knownNotifIdsRef = useRef(null)
 
-  const pushLiveNotification = useCallback(({ title, body, url = '/', tag = 'rafid-live' }) => {
-    const nowTime = new Date().toTimeString().slice(0, 5)
-    const entry = {
-      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title,
-      body,
-      url,
-      time: nowTime,
-    }
+  const unreadNotificationsCount = notifications.filter((n) => !n.read).length
 
-    setNotifications((prev) => [entry, ...prev].slice(0, 25))
-    setUnreadNotificationsCount((prev) => prev + 1)
+  const triggerToastAndAlert = useCallback((entry) => {
     setActiveToast(entry)
-
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     toastTimerRef.current = setTimeout(() => {
       setActiveToast(null)
     }, 6500)
 
-    showLocalNotification({ title, body, url, tag })
+    showLocalNotification({
+      title: entry.title,
+      body: entry.body,
+      url: entry.url,
+      tag: entry.id,
+    })
   }, [])
 
   const dismissToast = useCallback(() => {
@@ -145,18 +147,27 @@ export function AppProvider({ children }) {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
   }, [])
 
-  const markNotificationsRead = useCallback(() => {
-    setUnreadNotificationsCount(0)
-  }, [])
+  const markNotificationsRead = useCallback(async () => {
+    const unread = notifications.filter((n) => !n.read)
+    if (unread.length === 0) return
+    const colName = isAdminLoggedIn ? 'adminNotifications' : 'userNotifications'
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+    await Promise.allSettled(
+      unread.map((n) => updateDoc(doc(db, colName, n.id), { read: true }))
+    )
+  }, [notifications, isAdminLoggedIn])
 
-  const clearNotifications = useCallback(() => {
+  const clearNotifications = useCallback(async () => {
+    if (notifications.length === 0) return
+    const colName = isAdminLoggedIn ? 'adminNotifications' : 'userNotifications'
+    const ids = notifications.map((n) => n.id)
     setNotifications([])
-    setUnreadNotificationsCount(0)
-  }, [])
+    await Promise.allSettled(ids.map((id) => deleteDoc(doc(db, colName, id))))
+  }, [notifications, isAdminLoggedIn])
 
-  // حفظ اشتراك Push الخاص بالجهاز في Firestore
+  // حفظ اشتراك Web Push الخاص بالجهاز في Firestore
   const savePushSubscriptionToFirestore = useCallback(async (uid, role, subscription) => {
-    if (!uid || !subscription?.endpoint) return
+    if (!uid || !subscription?.endpoint) return false
     try {
       const deviceId = getOrCreateDeviceId()
       if (role === 'admin') {
@@ -172,27 +183,46 @@ export function AppProvider({ children }) {
           updatedAtMs: Date.now(),
         })
       }
+      setPushConnected(true)
+      return true
     } catch {
-      // ignore if rules or network fail
+      return false
     }
   }, [])
 
-  // تفعيل الإشعارات والصوت من زر الجرس
+  // تفعيل الإشعارات والصوت وحفظ اشتراك الجهاز للخلفية
   const enableNotifications = useCallback(async () => {
     const res = await requestAndSubscribePush()
     setNotificationPermission(getNotificationPermission())
 
     if (res.ok && res.subscription && auth.currentUser) {
       const role = isAdminLoggedIn ? 'admin' : 'graduate'
-      await savePushSubscriptionToFirestore(auth.currentUser.uid, role, res.subscription)
+      const saved = await savePushSubscriptionToFirestore(
+        auth.currentUser.uid,
+        role,
+        res.subscription
+      )
+      return { ...res, saved }
     }
 
-    return res
+    return { ...res, saved: false }
   }, [isAdminLoggedIn, savePushSubscriptionToFirestore])
 
-  // تسجيل Service Worker وفك قفل الصوت مع أول تفاعل للمستخدم
+  // إشعار تجريبي فوري (صوت + نافذة إشعار النظام) للتأكد من عمل الإشعارات على الجهاز
+  const sendTestNotification = useCallback(async () => {
+    unlockNotificationAudio()
+    const shown = await showLocalNotification({
+      title: 'تجربة إشعارات روافد',
+      body: 'الإشعارات والصوت يعملان بنجاح على جهازك الآن.',
+      url: isAdminLoggedIn ? '/admin' : '/dashboard',
+      tag: `test-${Date.now()}`,
+    })
+    return shown
+  }, [isAdminLoggedIn])
+
+  // تسجيل Service Worker مبكراً وفك قفل الصوت مع أول تفاعل
   useEffect(() => {
-    registerServiceWorker()
+    getReadyServiceWorker()
     const unlock = () => unlockNotificationAudio()
     window.addEventListener('pointerdown', unlock, { once: true })
     window.addEventListener('keydown', unlock, { once: true })
@@ -218,25 +248,28 @@ export function AppProvider({ children }) {
           }
         }
       },
-      () => {
-        // الإبقاء على القوائم الافتراضية
-      }
+      () => {}
     )
     return () => unsub()
   }, [])
 
-  // 2) متابعة حالة تسجيل الدخول الفعلية عبر Firebase Auth
+  // 2) متابعة حالة تسجيل الدخول + البيانات + الإشعارات الدائمة في Firestore
   useEffect(() => {
     let unsubData = null
+    let unsubNotifs = null
 
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
       if (unsubData) {
         unsubData()
         unsubData = null
       }
+      if (unsubNotifs) {
+        unsubNotifs()
+        unsubNotifs = null
+      }
 
-      knownAdminAppIdsRef.current = null
-      prevGraduateAppRef.current = null
+      knownNotifIdsRef.current = null
+      setPushConnected(false)
 
       if (!fbUser) {
         setCurrentUser(null)
@@ -244,7 +277,6 @@ export function AppProvider({ children }) {
         setIsAdminLoggedIn(false)
         setApplications([])
         setNotifications([])
-        setUnreadNotificationsCount(0)
         setAuthReady(true)
         return
       }
@@ -260,8 +292,9 @@ export function AppProvider({ children }) {
         }
 
         const isAdmin = emailLower === PRIMARY_ADMIN_EMAIL || profile?.role === 'admin'
+        setNotificationPermission(getNotificationPermission())
 
-        // مزامنة اشتراك Push بصمت لو كانت صلاحية الإشعارات ممنوحة مسبقاً
+        // مزامنة اشتراك Web Push تلقائياً لو كانت الصلاحية ممنوحة مسبقاً
         getExistingPushSubscription().then((sub) => {
           if (sub) {
             savePushSubscriptionToFirestore(fbUser.uid, isAdmin ? 'admin' : 'graduate', sub)
@@ -273,7 +306,7 @@ export function AppProvider({ children }) {
           setCurrentUser(null)
           setCurrentUserApplication(null)
 
-          // متابعة كل طلبات الخريجين لحظياً للإدارة + إطلاق إشعار فوري وصوت عند وصول أي طلب جديد
+          // متابعة كل طلبات الخريجين لحظياً للإدارة
           unsubData = onSnapshot(
             collection(db, 'applications'),
             (snapshot) => {
@@ -284,29 +317,46 @@ export function AppProvider({ children }) {
                   id: d.data().id || d.id,
                 }))
                 .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+              setApplications(list)
+              setAuthReady(true)
+            },
+            () => setAuthReady(true)
+          )
 
-              if (knownAdminAppIdsRef.current === null) {
-                knownAdminAppIdsRef.current = new Set(list.map((a) => a.docId))
+          // متابعة إشعارات الإدارة المحفوظة في Firestore لحظياً
+          unsubNotifs = onSnapshot(
+            collection(db, 'adminNotifications'),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => {
+                  const data = d.data()
+                  return {
+                    id: d.id,
+                    title: data.title || 'إشعار جديد',
+                    body: data.body || '',
+                    url: data.url || '/admin/applications',
+                    read: Boolean(data.read),
+                    createdAtMs: data.createdAtMs || 0,
+                    time: formatNowTime(data.createdAtMs),
+                  }
+                })
+                .sort((a, b) => b.createdAtMs - a.createdAtMs)
+                .slice(0, 30)
+
+              if (knownNotifIdsRef.current === null) {
+                knownNotifIdsRef.current = new Set(list.map((n) => n.id))
               } else {
-                list.forEach((appItem) => {
-                  if (!knownAdminAppIdsRef.current.has(appItem.docId)) {
-                    knownAdminAppIdsRef.current.add(appItem.docId)
-                    pushLiveNotification({
-                      title: 'طلب خريج جديد',
-                      body: `${appItem.fullName} — ${appItem.department || appItem.area || ''}`,
-                      url: `/admin/applications/${appItem.id}`,
-                      tag: `new-app-${appItem.docId}`,
-                    })
+                list.forEach((n) => {
+                  if (!knownNotifIdsRef.current.has(n.id)) {
+                    knownNotifIdsRef.current.add(n.id)
+                    if (!n.read) triggerToastAndAlert(n)
                   }
                 })
               }
 
-              setApplications(list)
-              setAuthReady(true)
+              setNotifications(list)
             },
-            () => {
-              setAuthReady(true)
-            }
+            () => {}
           )
         } else {
           setIsAdminLoggedIn(false)
@@ -330,52 +380,63 @@ export function AppProvider({ children }) {
             email: visibleEmail || (prev?.id === fbUser.uid ? prev.email : '') || '',
           }))
 
-          // متابعة طلب الخريج الوحيد لحظياً + إطلاق إشعار فوري وصوت عند وصول رد أو تحديث حالة
+          // متابعة طلب الخريج الوحيد لحظياً
           unsubData = onSnapshot(
             doc(db, 'applications', fbUser.uid),
             (appSnap) => {
               if (appSnap.exists()) {
                 const data = appSnap.data()
-                const formatted = {
+                setCurrentUserApplication({
                   ...data,
                   docId: appSnap.id,
                   id: data.id || appSnap.id,
-                }
-
-                const prev = prevGraduateAppRef.current
-                if (prev) {
-                  const prevRepliesCount = prev.adminReplies?.length || 0
-                  const nextRepliesCount = formatted.adminReplies?.length || 0
-
-                  if (nextRepliesCount > prevRepliesCount) {
-                    const latestReply = formatted.adminReplies[0]
-                    pushLiveNotification({
-                      title: 'رد جديد من إدارة بلدية الماية',
-                      body: latestReply?.text || 'لديك رد جديد على طلبك في منظومة روافد.',
-                      url: '/dashboard',
-                      tag: `reply-${latestReply?.id || Date.now()}`,
-                    })
-                  } else if (formatted.status !== prev.status) {
-                    pushLiveNotification({
-                      title: 'تحديث حالة طلبك',
-                      body: `أصبحت حالة طلبك الآن: ${STATUS_LABELS[formatted.status] || formatted.status}`,
-                      url: '/dashboard',
-                      tag: `status-${formatted.status}`,
-                    })
-                  }
-                }
-
-                prevGraduateAppRef.current = formatted
-                setCurrentUserApplication(formatted)
+                })
               } else {
-                prevGraduateAppRef.current = null
                 setCurrentUserApplication(null)
               }
               setAuthReady(true)
             },
-            () => {
-              setAuthReady(true)
-            }
+            () => setAuthReady(true)
+          )
+
+          // متابعة إشعارات الخريج المحفوظة في Firestore لحظياً (تبقى موجودة حتى لو كان غير متصل!)
+          const userNotifQuery = query(
+            collection(db, 'userNotifications'),
+            where('uid', '==', fbUser.uid)
+          )
+          unsubNotifs = onSnapshot(
+            userNotifQuery,
+            (snap) => {
+              const list = snap.docs
+                .map((d) => {
+                  const data = d.data()
+                  return {
+                    id: d.id,
+                    title: data.title || 'إشعار جديد',
+                    body: data.body || '',
+                    url: data.url || '/dashboard',
+                    read: Boolean(data.read),
+                    createdAtMs: data.createdAtMs || 0,
+                    time: formatNowTime(data.createdAtMs),
+                  }
+                })
+                .sort((a, b) => b.createdAtMs - a.createdAtMs)
+                .slice(0, 30)
+
+              if (knownNotifIdsRef.current === null) {
+                knownNotifIdsRef.current = new Set(list.map((n) => n.id))
+              } else {
+                list.forEach((n) => {
+                  if (!knownNotifIdsRef.current.has(n.id)) {
+                    knownNotifIdsRef.current.add(n.id)
+                    if (!n.read) triggerToastAndAlert(n)
+                  }
+                })
+              }
+
+              setNotifications(list)
+            },
+            () => {}
           )
         }
       } catch {
@@ -385,11 +446,12 @@ export function AppProvider({ children }) {
 
     return () => {
       if (unsubData) unsubData()
+      if (unsubNotifs) unsubNotifs()
       unsubAuth()
     }
-  }, [pushLiveNotification, savePushSubscriptionToFirestore])
+  }, [triggerToastAndAlert, savePushSubscriptionToFirestore])
 
-  // مسودة التقديم المحلية (لحفظ التقدم لو أغلق الهاتف أثناء تعبئة الـ 3 خطوات)
+  // مسودة التقديم المحلية
   const loadApplicationDraft = useCallback((userId) => {
     if (!userId) return null
     try {
@@ -418,7 +480,7 @@ export function AppProvider({ children }) {
     }
   }, [])
 
-  // إنشاء حساب خريج حقيقي (رقم الهاتف أساسي، والبريد الإلكتروني اختياري تماماً)
+  // إنشاء حساب خريج حقيقي (رقم الهاتف أساسي، والبريد الإلكتروني اختياري)
   const registerGraduate = async ({ fullName, phone, email = '', password }) => {
     try {
       const cleanName = fullName.trim().replace(/\s+/g, ' ')
@@ -450,7 +512,7 @@ export function AppProvider({ children }) {
     }
   }
 
-  // تسجيل دخول خريج (يدعم رقم الهاتف + الحسابات السابقة المسجّلة بالبريد الإلكتروني)
+  // تسجيل دخول خريج (يدعم رقم الهاتف + الحسابات السابقة بالإيميل)
   const loginGraduate = async ({ identifier, email, password }) => {
     try {
       const rawInput = (identifier || email || '').trim()
@@ -481,7 +543,6 @@ export function AppProvider({ children }) {
     }
   }
 
-  // استعادة كلمة المرور عبر البريد الإلكتروني
   const resetGraduatePassword = async (email) => {
     try {
       await sendPasswordResetEmail(auth, email.trim().toLowerCase())
@@ -495,7 +556,7 @@ export function AppProvider({ children }) {
     await signOut(auth)
   }
 
-  // تقديم طلب خريج حقيقي في Firestore + إرسال إشعار Push لإدارة البلدية
+  // تقديم طلب خريج + حفظ إشعار دائم للإدارة + إرسال Push في الخلفية
   const submitApplication = async (formData) => {
     if (!currentUser) {
       return { ok: false, error: 'يجب تسجيل الدخول أولاً.' }
@@ -539,16 +600,28 @@ export function AppProvider({ children }) {
       await setDoc(doc(db, 'applications', currentUser.id), payload)
       clearApplicationDraft(currentUser.id)
 
-      // إرسال إشعار Push في الخلفية للإدارة (حتى لو الجهاز/المتصفح مغلق)
+      const notifTitle = 'طلب خريج جديد في روافد'
+      const notifBody = `${payload.fullName} — ${payload.department}`
+      const notifUrl = `/admin/applications/${payload.id}`
+
+      // حفظ الإشعار في Firestore للإدارة + إرسال Push للخلفية
+      addDoc(collection(db, 'adminNotifications'), {
+        title: notifTitle,
+        body: notifBody,
+        url: notifUrl,
+        read: false,
+        createdAtMs: nowMs,
+      }).catch(() => {})
+
       auth.currentUser
         ?.getIdToken()
         .then((idToken) =>
           sendBackgroundPush({
             idToken,
             targetRole: 'admin',
-            title: 'طلب خريج جديد في روافد',
-            body: `${payload.fullName} — ${payload.department}`,
-            url: `/admin/applications/${payload.id}`,
+            title: notifTitle,
+            body: notifBody,
+            url: notifUrl,
             tag: `new-app-${currentUser.id}`,
           })
         )
@@ -560,13 +633,13 @@ export function AppProvider({ children }) {
     }
   }
 
-  // تحديث بيانات طلب (من المتقدم أو من الإدارة) + إشعار الخريج عند تغيير الحالة
+  // تحديث بيانات طلب + حفظ إشعار دائم للخريج + إرسال Push عند تغيير الحالة
   const updateApplication = async (docId, updates) => {
     const targetApp = applications.find((a) => a.docId === docId || a.id === docId)
     const targetDocId =
       targetApp?.docId ||
       (currentUserApplication &&
-        (currentUserApplication.docId === docId || currentUserApplication.id === docId)
+      (currentUserApplication.docId === docId || currentUserApplication.id === docId)
         ? currentUserApplication.docId
         : docId)
 
@@ -576,6 +649,18 @@ export function AppProvider({ children }) {
     })
 
     if (isAdminLoggedIn && updates.status && updates.status !== targetApp?.status) {
+      const notifTitle = 'تحديث حالة طلبك في روافد'
+      const notifBody = `أصبحت حالة طلبك الآن: ${STATUS_LABELS[updates.status] || updates.status}`
+
+      addDoc(collection(db, 'userNotifications'), {
+        uid: targetDocId,
+        title: notifTitle,
+        body: notifBody,
+        url: '/dashboard',
+        read: false,
+        createdAtMs: Date.now(),
+      }).catch(() => {})
+
       auth.currentUser
         ?.getIdToken()
         .then((idToken) =>
@@ -583,17 +668,17 @@ export function AppProvider({ children }) {
             idToken,
             targetRole: 'graduate',
             targetUserId: targetDocId,
-            title: 'تحديث حالة طلبك في روافد',
-            body: `حالة طلبك الآن: ${STATUS_LABELS[updates.status] || updates.status}`,
+            title: notifTitle,
+            body: notifBody,
             url: '/dashboard',
-            tag: `status-${updates.status}`,
+            tag: `status-${updates.status}-${Date.now()}`,
           })
         )
         .catch(() => {})
     }
   }
 
-  // إضافة رد جديد من الإدارة إلى سجل الردود + إرسال إشعار Push للخريج
+  // إضافة رد من الإدارة + حفظ إشعار دائم للخريج + إرسال Push للخلفية
   const addAdminReply = async (docId, text) => {
     const clean = text.trim()
     if (!clean) return
@@ -615,7 +700,16 @@ export function AppProvider({ children }) {
       updatedAtMs: Date.now(),
     })
 
-    // إرسال إشعار Push للخريج في الخلفية (حتى لو التطبيق والهاتف مغلق)
+    const notifTitle = 'رد جديد من إدارة بلدية الماية'
+    addDoc(collection(db, 'userNotifications'), {
+      uid: targetDocId,
+      title: notifTitle,
+      body: clean,
+      url: '/dashboard',
+      read: false,
+      createdAtMs: Date.now(),
+    }).catch(() => {})
+
     auth.currentUser
       ?.getIdToken()
       .then((idToken) =>
@@ -623,7 +717,7 @@ export function AppProvider({ children }) {
           idToken,
           targetRole: 'graduate',
           targetUserId: targetDocId,
-          title: 'رد جديد من إدارة بلدية الماية',
+          title: notifTitle,
           body: clean,
           url: '/dashboard',
           tag: `reply-${newReply.id}`,
@@ -632,12 +726,11 @@ export function AppProvider({ children }) {
       .catch(() => {})
   }
 
-  // إلغاء وحذف الطلب بالكامل من Firestore
   const deleteApplication = async (docId) => {
     const targetDocId =
       applications.find((a) => a.docId === docId || a.id === docId)?.docId ||
       (currentUserApplication &&
-        (currentUserApplication.docId === docId || currentUserApplication.id === docId)
+      (currentUserApplication.docId === docId || currentUserApplication.id === docId)
         ? currentUserApplication.docId
         : docId)
 
@@ -760,7 +853,9 @@ export function AppProvider({ children }) {
         unreadNotificationsCount,
         activeToast,
         notificationPermission,
+        pushConnected,
         enableNotifications,
+        sendTestNotification,
         dismissToast,
         markNotificationsRead,
         clearNotifications,

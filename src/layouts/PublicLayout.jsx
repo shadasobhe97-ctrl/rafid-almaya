@@ -293,13 +293,15 @@ export default function PublicLayout() {
                     </Link>
                   </li>
                   <li className="pt-1">
-                    <Link
-                      to="/admin/login"
+                    <a
+                      href="https://rafid-almaya-admin.web.app"
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 text-[#173D32] hover:opacity-80 font-semibold transition-opacity"
                     >
                       <ShieldCheck className="w-4 h-4" />
                       <span>بوابة إدارة البلدية</span>
-                    </Link>
+                    </a>
                   </li>
                 </ul>
               </div>

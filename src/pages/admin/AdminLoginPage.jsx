@@ -117,13 +117,26 @@ export default function AdminLoginPage() {
         </form>
 
         <div className="mt-6 pt-5 border-t border-[#E5EAE2] text-center">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#7C8980] hover:text-[#173D32] transition-colors"
-          >
-            <ArrowRight className="w-4 h-4" />
-            <span>العودة لبوابة الخريجين</span>
-          </Link>
+          {typeof window !== 'undefined' &&
+          window.location.hostname.includes('rafid-almaya-admin') ? (
+            <a
+              href="https://rafid-almaya-2026.web.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#7C8980] hover:text-[#173D32] transition-colors"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span>فتح بوابة الخريجين</span>
+            </a>
+          ) : (
+            <Link
+              to="/"
+              className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#7C8980] hover:text-[#173D32] transition-colors"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span>العودة لبوابة الخريجين</span>
+            </Link>
+          )}
         </div>
       </div>
     </div>

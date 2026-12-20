@@ -18,7 +18,6 @@ function getAudioContext() {
   return sharedAudioCtx
 }
 
-// فك قفل الصوت في المتصفح مع أول لمسة/نقرة للمستخدم
 export function unlockNotificationAudio() {
   try {
     const ctx = getAudioContext()
@@ -30,7 +29,7 @@ export function unlockNotificationAudio() {
   }
 }
 
-// تشغيل نغمة إشعار واضحة ونظيفة (نغمتين متناغمتين بدون الحاجة لملف صوتي خارجي)
+// تشغيل نغمة إشعار واضحة ونظيفة (نغمتين متناغمتين)
 export function playNotificationSound() {
   try {
     const ctx = getAudioContext()
@@ -41,8 +40,8 @@ export function playNotificationSound() {
 
     const now = ctx.currentTime
     const notes = [
-      { freq: 880, start: 0, dur: 0.16, vol: 0.24 }, // A5
-      { freq: 1174.66, start: 0.14, dur: 0.28, vol: 0.28 }, // D6
+      { freq: 880, start: 0, dur: 0.16, vol: 0.28 }, // A5
+      { freq: 1174.66, start: 0.14, dur: 0.3, vol: 0.32 }, // D6
     ]
 
     notes.forEach(({ freq, start, dur, vol }) => {
@@ -61,7 +60,7 @@ export function playNotificationSound() {
       osc.stop(now + start + dur + 0.02)
     })
   } catch {
-    // ignore audio block errors
+    // ignore
   }
 }
 
@@ -104,38 +103,45 @@ function urlBase64ToUint8Array(base64String) {
   return outputArray
 }
 
-export async function registerServiceWorker() {
+// تسجيل Service Worker وانتظار تفعيله بالكامل (active) قبل أي اشتراك Push
+export async function getReadyServiceWorker() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return null
   try {
-    return await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    const readyReg = await navigator.serviceWorker.ready
+    return readyReg
   } catch {
     return null
   }
 }
 
-// طلب صلاحية الإشعارات + الاشتراك في Push للخلفية وإرجاع بيانات الاشتراك لحفظها في Firestore
+// طلب صلاحية الإشعارات + الاشتراك في Web Push بعد التأكد من تفعيل Service Worker
 export async function requestAndSubscribePush() {
   unlockNotificationAudio()
 
   if (!isNotificationSupported()) {
-    return { ok: false, reason: 'unsupported' }
+    return { ok: false, reason: 'unsupported', subscription: null }
   }
 
-  const permission = await Notification.requestPermission()
+  let permission = Notification.permission
+  if (permission === 'default') {
+    permission = await Notification.requestPermission()
+  }
+
   if (permission !== 'granted') {
-    return { ok: false, reason: permission }
+    return { ok: false, reason: permission, subscription: null }
   }
 
   playNotificationSound()
 
   if (!isPushSupported() || !VAPID_PUBLIC_KEY) {
-    return { ok: true, subscription: null }
+    return { ok: true, reason: 'granted', subscription: null, pushError: 'unsupported_push' }
   }
 
   try {
-    const reg = (await registerServiceWorker()) || (await navigator.serviceWorker.ready)
+    const reg = await getReadyServiceWorker()
     if (!reg || !reg.pushManager) {
-      return { ok: true, subscription: null }
+      return { ok: true, reason: 'granted', subscription: null, pushError: 'no_sw' }
     }
 
     let sub = await reg.pushManager.getSubscription()
@@ -146,18 +152,22 @@ export async function requestAndSubscribePush() {
       })
     }
 
-    return { ok: true, subscription: sub.toJSON() }
-  } catch {
-    // حتى لو فشل PushManager (مثلاً بيئة محلية)، تبقى إشعارات المتصفح والصوت مفعّلة
-    return { ok: true, subscription: null }
+    return { ok: true, reason: 'granted', subscription: sub.toJSON(), pushError: null }
+  } catch (err) {
+    return {
+      ok: true,
+      reason: 'granted',
+      subscription: null,
+      pushError: err?.message || 'subscribe_failed',
+    }
   }
 }
 
-// الحصول على الاشتراك الحالي بصمت إن كانت الصلاحية ممنوحة مسبقاً
+// جلب أو تجديد اشتراك Push بصمت لو الصلاحية ممنوحة مسبقاً
 export async function getExistingPushSubscription() {
   if (!isPushSupported() || Notification.permission !== 'granted') return null
   try {
-    const reg = (await registerServiceWorker()) || (await navigator.serviceWorker.ready)
+    const reg = await getReadyServiceWorker()
     if (!reg?.pushManager) return null
     let sub = await reg.pushManager.getSubscription()
     if (!sub && VAPID_PUBLIC_KEY) {
@@ -172,12 +182,12 @@ export async function getExistingPushSubscription() {
   }
 }
 
-// عرض إشعار فوري + صوت عندما يكون الموقع مفتوحاً أو في تبويب خلفي
+// عرض إشعار نظام فوري + صوت
 export async function showLocalNotification({ title, body, url = '/', tag = 'rafid-live' }) {
   playNotificationSound()
 
   if (!isNotificationSupported() || Notification.permission !== 'granted') {
-    return
+    return false
   }
 
   const options = {
@@ -188,19 +198,19 @@ export async function showLocalNotification({ title, body, url = '/', tag = 'raf
     lang: 'ar',
     silent: false,
     renotify: true,
-    vibrate: [200, 100, 200],
+    vibrate: [220, 100, 220],
     tag,
     data: { url },
   }
 
   try {
-    const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null
+    const reg = await getReadyServiceWorker()
     if (reg && reg.showNotification) {
       await reg.showNotification(title, options)
-      return
+      return true
     }
   } catch {
-    // fallback to window.Notification
+    // fallback below
   }
 
   try {
@@ -212,12 +222,13 @@ export async function showLocalNotification({ title, body, url = '/', tag = 'raf
       }
       n.close()
     }
+    return true
   } catch {
-    // ignore
+    return false
   }
 }
 
-// استدعاء خادم Web Push المجاني لإيصال الإشعار للأجهزة المغلقة والهواتف المقفلة
+// إرسال إشعار Web Push الحقيقي للخلفية (حتى عند إغلاق المتصفح وقفل الهاتف)
 export async function sendBackgroundPush({
   idToken,
   targetRole,
@@ -227,10 +238,10 @@ export async function sendBackgroundPush({
   url,
   tag,
 }) {
-  if (!PUSH_API_URL || !idToken) return
+  if (!PUSH_API_URL || !idToken) return { ok: false, skipped: true }
 
   try {
-    await fetch(PUSH_API_URL, {
+    const res = await fetch(PUSH_API_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -245,8 +256,9 @@ export async function sendBackgroundPush({
         tag: tag || 'rafid-push',
       }),
     })
+    return await res.json().catch(() => ({ ok: res.ok }))
   } catch {
-    // عدم تعطيل أي عملية في حال تعذر الوصول لخادم الإشعارات الخلفية
+    return { ok: false }
   }
 }
 

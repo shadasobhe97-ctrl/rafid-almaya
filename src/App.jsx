@@ -52,6 +52,9 @@ function AdminOnlyRoute({ children }) {
   return children
 }
 
+const isDedicatedAdminHost =
+  typeof window !== 'undefined' && window.location.hostname.includes('rafid-almaya-admin')
+
 function AppRoutes() {
   const { authReady } = useApp()
 
@@ -64,6 +67,30 @@ function AppRoutes() {
         <div className="w-9 h-9 rounded-full border-3 border-[#E7EEE4] border-t-[#173D32] animate-spin" />
         <span className="text-xs font-bold text-[#7C8980]">جاري التحميل...</span>
       </div>
+    )
+  }
+
+  // على رابط الإدارة المستقل (rafid-almaya-admin.web.app): فتح لوحة الإدارة مباشرة
+  if (isDedicatedAdminHost) {
+    return (
+      <Routes>
+        <Route path="/admin/login" element={<AdminLoginPage />} />
+        <Route
+          path="/admin"
+          element={
+            <AdminOnlyRoute>
+              <AdminLayout />
+            </AdminOnlyRoute>
+          }
+        >
+          <Route index element={<AdminOverviewPage />} />
+          <Route path="applications" element={<AdminApplicationsPage />} />
+          <Route path="applications/:id" element={<AdminApplicationDetailsPage />} />
+          <Route path="reports" element={<AdminReportsPage />} />
+          <Route path="settings" element={<AdminSettingsPage />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/admin" replace />} />
+      </Routes>
     )
   }
 
