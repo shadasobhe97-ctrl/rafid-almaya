@@ -147,9 +147,6 @@ export default function ApplyPage() {
       if (form.email.trim() && !EMAIL_REGEX.test(form.email.trim())) {
         nextErrors.email = 'البريد الإلكتروني غير صحيح'
       }
-      if (!form.address.trim() || form.address.trim().length < 4) {
-        nextErrors.address = 'أدخل العنوان بوضوح'
-      }
     }
 
     if (targetStep === 2) {
@@ -453,16 +450,15 @@ export default function ApplyPage() {
 
             <div>
               <label className="block text-xs sm:text-sm font-bold text-[#1D2923] mb-1.5">
-                العنوان بالتفصيل
+                العنوان <span className="text-[#7C8980] font-normal">(اختياري)</span>
               </label>
               <input
                 type="text"
                 value={form.address}
                 onChange={(e) => handleChange('address', e.target.value)}
-                placeholder="مثال: قرب الميدان الرئيسي، شارع المسجد"
-                className={inputClass(errors.address)}
+                placeholder="مثال: قرب الميدان الرئيسي (اختياري)"
+                className={inputClass(false)}
               />
-              {errors.address && <p className="mt-1 text-xs text-rose-600">{errors.address}</p>}
             </div>
           </div>
         )}

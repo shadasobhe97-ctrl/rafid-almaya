@@ -184,7 +184,7 @@ export default function AdminApplicationDetailsPage() {
                 <DetailRow label="رقم الهاتف" value={app.phone} dir="ltr" />
                 <DetailRow label="البريد الإلكتروني" value={app.email || 'غير مضاف'} dir={app.email ? 'ltr' : undefined} />
                 <DetailRow label="منطقة الإقامة" value={app.area} />
-                <DetailRow label="العنوان" value={app.address} />
+                <DetailRow label="العنوان" value={app.address || 'غير مضاف'} />
                 <DetailRow label="تاريخ التقديم" value={app.submissionDate} dir="ltr" />
               </dl>
             )}

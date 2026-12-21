@@ -129,8 +129,8 @@ export default function GraduateDashboardPage() {
             </h1>
             <p className="text-sm text-[#7C8980] leading-relaxed">
               {hasDraft
-                ? `مرحباً ${currentUser.fullName.split(' ')[0]}، بياناتك محفوظة ويمكنك المتابعة مباشرة من المرحلة ${draftStep} أو الإلغاء والعودة للشاشة الرئيسية.`
-                : `مرحباً ${currentUser.fullName.split(' ')[0]}، حسابك جاهز ويمكنك بدء تعبئة بياناتك الآن أو العودة للشاشة الرئيسية.`}
+                ? `مرحباً ${(currentUser.fullName || '').split(' ')[0] || 'بك'}، بياناتك محفوظة ويمكنك المتابعة مباشرة من المرحلة ${draftStep} أو الإلغاء والعودة للشاشة الرئيسية.`
+                : `مرحباً ${(currentUser.fullName || '').split(' ')[0] || 'بك'}، حسابك جاهز ويمكنك بدء تعبئة بياناتك الآن أو العودة للشاشة الرئيسية.`}
             </p>
           </div>
 
@@ -168,7 +168,6 @@ export default function GraduateDashboardPage() {
 
     if (
       !editForm.phone.trim() ||
-      !editForm.address.trim() ||
       !editForm.faculty.trim() ||
       !editForm.department.trim()
     ) {
@@ -580,11 +579,14 @@ export default function GraduateDashboardPage() {
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-bold text-[#1D2923] mb-1">العنوان</label>
+              <label className="block text-xs font-bold text-[#1D2923] mb-1">
+                العنوان <span className="text-[#7C8980] font-normal">(اختياري)</span>
+              </label>
               <input
                 type="text"
                 value={editForm.address}
                 onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                placeholder="اختياري"
                 className={inputClass}
               />
             </div>
@@ -779,7 +781,7 @@ export default function GraduateDashboardPage() {
                 <ProfileRow icon={Phone} label="رقم الهاتف" value={app.phone} dir="ltr" />
                 <ProfileRow icon={Mail} label="البريد الإلكتروني" value={app.email || 'غير مضاف'} dir={app.email ? 'ltr' : undefined} />
                 <ProfileRow icon={MapPin} label="منطقة الإقامة" value={app.area} />
-                <ProfileRow icon={MapPin} label="العنوان" value={app.address} />
+                <ProfileRow icon={MapPin} label="العنوان" value={app.address || 'غير مضاف'} />
               </dl>
             )}
 
